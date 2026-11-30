@@ -74,6 +74,35 @@ function ListIcon() {
   );
 }
 
+function StageIcon({ stage }: { stage: Stage }) {
+  if (stage === 'Requisition') {
+    return (
+      <svg className="pending-stage-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+        <polyline points="14 2 14 8 20 8" />
+        <line x1="16" y1="13" x2="8" y2="13" />
+        <line x1="16" y1="17" x2="8" y2="17" />
+      </svg>
+    );
+  }
+  if (stage === 'Purchase Order') {
+    return (
+      <svg className="pending-stage-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z" />
+        <line x1="3" y1="6" x2="21" y2="6" />
+        <path d="M16 10a4 4 0 0 1-8 0" />
+      </svg>
+    );
+  }
+  return (
+    <svg className="pending-stage-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z" />
+      <path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8" />
+      <path d="M12 17.5v-11" />
+    </svg>
+  );
+}
+
 function isCriticalPr(item: PendingItem): boolean {
   return item.critical === true;
 }
@@ -682,20 +711,35 @@ export function PendingItemsPage() {
               ? `${roleLabel('TSI')} / ${roleLabel('TA')} Pending Dashboard`
               : `${roleLabel('TSI')} / ${roleLabel('TA')} Pending Items`}
           </h1>
-          <div className="tracker-view-tabs">
+          <div className="tracker-view-tabs" role="tablist" aria-label="Pending view mode">
             <button
               type="button"
+              role="tab"
+              aria-selected={activeView === 'dashboard'}
               className={`tracker-view-tab ${activeView === 'dashboard' ? 'active' : ''}`}
               onClick={() => setActiveView('dashboard')}
             >
-              Dashboard
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="3" y="3" width="7" height="9" rx="1.5" />
+                <rect x="14" y="3" width="7" height="5" rx="1.5" />
+                <rect x="14" y="12" width="7" height="9" rx="1.5" />
+                <rect x="3" y="16" width="7" height="5" rx="1.5" />
+              </svg>
+              <span>Dashboard</span>
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={activeView === 'items'}
               className={`tracker-view-tab ${activeView === 'items' ? 'active' : ''}`}
               onClick={() => setActiveView('items')}
             >
-              Detailed Items
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="3" y="4" width="18" height="16" rx="2" />
+                <line x1="3" y1="10" x2="21" y2="10" />
+                <line x1="9" y1="4" x2="9" y2="20" />
+              </svg>
+              <span>Detailed Items</span>
             </button>
           </div>
         </div>
@@ -723,15 +767,18 @@ export function PendingItemsPage() {
       ) : (
         <>
           {/* Top stage tabs */}
-          <div className="pending-stage-tabs">
+          <div className="pending-stage-tabs" role="tablist" aria-label="Pending item stages">
         {STAGES.map((s) => (
           <button
             key={s}
             type="button"
+            role="tab"
+            aria-selected={stage === s}
             className={`pending-stage-tab ${stage === s ? 'active' : ''}`}
             onClick={() => selectStage(s)}
           >
-            {s}
+            <StageIcon stage={s} />
+            <span className="pending-stage-tab-label">{s}</span>
             <span className="pending-tab-count">{stageTotal(s)}</span>
           </button>
         ))}
