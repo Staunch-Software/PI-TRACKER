@@ -104,6 +104,12 @@ _VESSEL_OWNERS: dict[str, tuple[str, str]] = {
     "AM TARANG": ("Pavan", "Sunil"),
 }
 
+# Exact-match against inv.vessel_name.strip().upper() — the 4 AMNS-fleet vessels whose invoices
+# need the last_actioned_by check above (see that comment / SmartpalInvoiceEntry.last_actioned_by
+# docstring). Same 4 vessels as approved_invoice_scraper.AMNS_VESSEL_NAMES, just upper-cased to
+# match this file's own vessel_name normalization instead of SmartPAL's title-case.
+_AMNS_VESSEL_NAMES_UPPER = {"AMNS POLAR", "AMNS TUFMAX", "AMNSI MAXIMUS", "AMNSI STALLION"}
+
 # Verified email address lookup for TSI and TA in-charge personnel to prevent
 # any substring matching errors (e.g. "Viswa" matching "Jayasri Viswanathan" instead of "Viswanathan Narayanan")
 _INCHARGE_EMAILS: dict[str, str] = {
@@ -399,7 +405,29 @@ def _compute_pending_items(db: Session) -> list[PendingItemOut]:
             owner_role = _DISPUTED_ROLE
         else:
             is_pending = bool(inv.status) and inv.status.lower().startswith("pending")
-            owner_role, owner_name = _owner(inv.vessel_name, "TA" if is_pending else "TSI")
+            if is_pending:
+                owner_role, owner_name = _owner(inv.vessel_name, "TA")
+            else:
+                # Approved -> normally TSI's job (same as every other vessel below), EXCEPT the 4
+                # AMNS-fleet vessels (confirmed with the user 2026-11-30): AMNS runs its own extra
+                # internal approval layers (Director-Technical, AMNS Operation Manager, etc., all
+                # outside this app's TSI/TA model) on top of SmartPAL's own generic "Approved"
+                # status, so an "Approved" AMNS invoice isn't necessarily actually with the
+                # vessel's TSI yet. It only really becomes the Vessel Manager's turn once the
+                # vessel's TA/Purchaser in-charge was the one who most recently acted on it (see
+                # smartpal_invoice_entries.last_actioned_by / smartpal_invoice_scraper.py's
+                # _scrape_amns_last_actions). If it's not, this invoice is genuinely sitting with
+                # someone this app doesn't track — skip it entirely rather than show it as
+                # TSI-pending when it isn't. Purchaser (TA) pending above is untouched.
+                vessel_upper = (inv.vessel_name or "").strip().upper()
+                if vessel_upper in _AMNS_VESSEL_NAMES_UPPER:
+                    tsi_name, ta_name = _VESSEL_OWNERS.get(vessel_upper, (None, None))
+                    last_actor = (inv.last_actioned_by or "").strip().lower()
+                    if not ta_name or not last_actor or ta_name.lower() not in last_actor:
+                        continue
+                    owner_role, owner_name = "TSI", tsi_name
+                else:
+                    owner_role, owner_name = _owner(inv.vessel_name, "TSI")
         if owner_name is None:
             continue
         items.append(

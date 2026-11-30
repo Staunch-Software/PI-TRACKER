@@ -84,6 +84,21 @@ class SmartpalInvoiceEntry(Base):
     disputed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     disputed_remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
 
+    # Who most recently acted on this invoice's SmartPAL approval chain, and when — scraped from
+    # the same per-invoice "Pending List" popup as disputed_by/_at above, but for a different
+    # purpose and a different status (confirmed with the user 2026-11-30): for the 4 AMNS-fleet
+    # vessels, SmartPAL's own `status` staying "Approved" does NOT mean it's actually reached the
+    # vessel's TSI yet — AMNS runs its own extra internal approval layers (Director-Technical,
+    # AMNS Operation Manager, etc., all outside this app's TSI/TA model) on top of that one
+    # generic status. An "Approved" AMNS invoice only really becomes the Vessel Manager's turn
+    # once the vessel's TA/Purchaser in-charge was the one who most recently acted on it — see
+    # api/routes/pending_items.py's _compute_pending_items. Null for every non-AMNS vessel and for
+    # every AMNS invoice not currently in "Approved" status (see
+    # smartpal_invoice_scraper.py's _scrape_amns_last_actions) — refreshed every scrape run, not
+    # sticky like disputed_by.
+    last_actioned_by: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_actioned_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
     raw_json: Mapped[dict] = mapped_column(JSONB, nullable=False)
 
     first_scraped_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())

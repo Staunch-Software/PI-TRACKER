@@ -32,7 +32,7 @@ from app.db.session import SessionLocal
 from app.models.smartpal_invoice_entry import SmartpalInvoiceEntry
 from app.models.vessel import Vessel
 from app.services.approved_invoice_scraper.generate_auth import run_automated_login
-from app.services.approved_invoice_scraper.scraper import _advance_and_capture, _capture_next_grid_response
+from app.services.approved_invoice_scraper.scraper import AMNS_VESSEL_NAMES, _advance_and_capture, _capture_next_grid_response
 from app.services.pir_vessel_matcher import normalize_vessel_name
 from app.services.soa_scraper.normalize import normalize_invoice_number
 
@@ -89,22 +89,23 @@ def _select_disputed_tab(page) -> None:
     page.wait_for_timeout(1000)
 
 
-def _fetch_dispute_details(page, smartpal_id: int) -> dict | None:
+def _fetch_pending_list_history(page, smartpal_id: int, log_tag: str = "DISPUTE") -> list[dict]:
     """Confirmed live 2026-11-26: each grid row has its own "Show Pending Users" icon
     (`a.pendinglistpopup1`, `data-id` = the row's smartpal invoice id) — clicking it fires a GET
     to PurchasePALApp/api/ServiceRouter/GET?pData=docId=<id>&docType=0&pageType=INV_DEF, returning
     the invoice's full approval-workflow history (every status it's passed through, each with its
-    own userName/actionDate/remarks). A raw `page.request.get()` to that same URL 500s — it
-    depends on several session-init headers (s_key, v_cmpid, etc.) set by the page's own JS, not
-    reproducible from outside a real click — so this drives the actual icon click and captures the
-    response, same "prefer a real click over guessing the API" stance as elsewhere in this
-    codebase. Returns the entry whose OWN status is "Disputed" (who disputed it / when / remarks),
-    or None if the icon isn't on the current page or no matching response arrives in time.
-    Best-effort closes the popup afterward regardless of outcome, so the grid is left usable for
-    the next row."""
+    own userName/actionDate/remarks, MOST RECENT FIRST — confirmed live 2026-11-30 against a real
+    chain). A raw `page.request.get()` to that same URL 500s — it depends on several session-init
+    headers (s_key, v_cmpid, etc.) set by the page's own JS, not reproducible from outside a real
+    click — so this drives the actual icon click and captures the response, same "prefer a real
+    click over guessing the API" stance as elsewhere in this codebase. Shared by
+    _fetch_dispute_details (Disputed tab) and _scrape_amns_last_actions (Approved tab) — the icon/
+    endpoint is generic to any status tab, only which tab is on-screen differs. Returns [] if the
+    icon isn't on the current page or no matching response arrives in time. Best-effort closes the
+    popup afterward regardless of outcome, so the grid is left usable for the next row."""
     icon = page.locator(f"a.pendinglistpopup1[data-id='{smartpal_id}']").first
     if icon.count() == 0:
-        return None
+        return []
     history: list[dict] = []
     try:
         with page.expect_response(
@@ -116,14 +117,20 @@ def _fetch_dispute_details(page, smartpal_id: int) -> dict | None:
             icon.click(timeout=10000)
         history = json.loads(resp_info.value.text())
     except (PlaywrightTimeoutError, json.JSONDecodeError) as e:
-        log.warning(f"[DISPUTE]  No Pending List history captured for invoice id={smartpal_id}: {e}")
+        log.warning(f"[{log_tag}]  No Pending List history captured for invoice id={smartpal_id}: {e}")
     finally:
         try:
             page.locator("button:has-text('×'), .close, [aria-label='Close']").first.click(timeout=3000)
             page.wait_for_timeout(300)
         except Exception:
             pass
+    return history
 
+
+def _fetch_dispute_details(page, smartpal_id: int) -> dict | None:
+    """Returns the entry whose OWN status is "Disputed" (who disputed it / when / remarks), or
+    None if no history was captured or no such entry exists in it."""
+    history = _fetch_pending_list_history(page, smartpal_id, log_tag="DISPUTE")
     for entry in history:
         if entry.get("status") == "Disputed":
             action_date = entry.get("actionDate")
@@ -137,6 +144,86 @@ def _fetch_dispute_details(page, smartpal_id: int) -> dict | None:
                 "disputed_remarks": entry.get("remarks"),
             }
     return None
+
+
+def _fetch_last_action(page, smartpal_id: int) -> dict | None:
+    """Confirmed with the user 2026-11-30 — see SmartpalInvoiceEntry.last_actioned_by docstring.
+    The history's own top-of-list entries can include a CURRENT "Pending" placeholder (whoever
+    it's awaiting action from right now) with a null actionDate — that's not an action taken yet,
+    so this skips straight to the first entry that actually HAS an actionDate, which (given the
+    most-recent-first ordering) is the most recent real action taken on this invoice."""
+    history = _fetch_pending_list_history(page, smartpal_id, log_tag="AMNS")
+    entry = next((e for e in history if e.get("actionDate")), None)
+    if not entry:
+        return None
+    try:
+        actioned_at = datetime.fromisoformat(entry["actionDate"])
+    except ValueError:
+        actioned_at = None
+    return {"last_actioned_by": entry.get("userName"), "last_actioned_at": actioned_at}
+
+
+_APPROVED_TAB_LABEL = "Approved"
+
+
+def _select_approved_tab(page) -> None:
+    tab = page.locator(f"*:text-is('{_APPROVED_TAB_LABEL}')").first
+    try:
+        tab.click(timeout=10000)
+    except PlaywrightTimeoutError:
+        page.locator(f"text={_APPROVED_TAB_LABEL}").first.click(timeout=10000, force=True)
+    try:
+        page.locator("#loading-container").wait_for(state="hidden", timeout=15000)
+    except PlaywrightTimeoutError:
+        pass
+    page.wait_for_timeout(1000)
+
+
+def _scrape_amns_last_actions(page, target_ids: set[int]) -> dict[int, dict]:
+    """Walks the Approved tab's full pager (fleet-wide, every vessel — confirmed live 2026-11-30
+    this is ~500 rows / ~20 pages, not the ~2400-row All tab) fetching each AMNS-vessel row's
+    approval-chain popup via _fetch_last_action, same mechanism _scrape_dispute_details already
+    uses for the Disputed tab. Scoped to target_ids (the AMNS-vessel ids already collected from
+    the All-tab row set by vesselName) — clicking through ~100-150 of those ~500 rows is cheap
+    enough that walking the whole Approved tab beats trying to drive SmartPAL's own Vessel Name
+    column filter widget (not confirmed live to actually narrow the server-side result set, unlike
+    the date/category filters po_scraper.py already depends on).
+
+    Confirmed live 2026-11-30: a full ~20-page walk clicking ~100+ icons in a row can crash the
+    headless page outright partway through (a real Playwright "Page crashed" error, not a
+    recoverable timeout) — unlike a single missed icon, that kills the page object itself, so
+    nothing after the crash point can be collected regardless. Caught here (rather than left to
+    propagate out to run()'s own try/except) so a crash on, say, page 15 still returns the ~70
+    rows already collected from pages 1-14 instead of the caller's except throwing all of them
+    away for the sake of the handful that weren't reached."""
+    collected: dict[int, dict] = {}
+    try:
+        _select_approved_tab(page)
+
+        while True:
+            icons = page.locator("a.pendinglistpopup1")
+            for i in range(icons.count()):
+                data_id = icons.nth(i).get_attribute("data-id")
+                if not data_id:
+                    continue
+                smartpal_id = int(data_id)
+                if smartpal_id not in target_ids or smartpal_id in collected:
+                    continue
+                action = _fetch_last_action(page, smartpal_id)
+                if action:
+                    collected[smartpal_id] = action
+
+            next_page_rows = _advance_and_capture(page)
+            if next_page_rows is None:
+                break
+            page.wait_for_timeout(500)
+    except Exception as e:
+        log.error(
+            f"[AMNS]     Approved-tab walk stopped early ({len(collected)}/{len(target_ids)} "
+            f"collected so far): {e}"
+        )
+
+    return collected
 
 
 def _scrape_dispute_details(page, disputed_ids: set[int]) -> dict[int, dict]:
@@ -306,6 +393,24 @@ def run() -> None:
                     f"[DISPUTE]  Captured dispute details for {len(dispute_details)}/{len(disputed_ids)} disputed invoice(s)."
                 )
 
+            amns_approved_ids = {
+                row["id"]
+                for row in rows
+                if row.get("status") == "Approved"
+                and (row.get("vesselName") or "").strip() in AMNS_VESSEL_NAMES
+                and row.get("id") is not None
+            }
+            last_actions: dict[int, dict] = {}
+            if amns_approved_ids:
+                log.info(f"[AMNS]     Fetching last-action details for {len(amns_approved_ids)} AMNS-vessel Approved invoice(s)...")
+                try:
+                    last_actions = _scrape_amns_last_actions(page, amns_approved_ids)
+                except Exception as e:
+                    log.error(f"[AMNS]     Failed to scrape AMNS last-action details: {e} — continuing without them.")
+                log.info(
+                    f"[AMNS]     Captured last-action details for {len(last_actions)}/{len(amns_approved_ids)} invoice(s)."
+                )
+
             browser.close()
 
         if not rows:
@@ -354,6 +459,13 @@ def run() -> None:
                         values["disputed_by"] = dispute["disputed_by"]
                         values["disputed_at"] = dispute["disputed_at"]
                         values["disputed_remarks"] = dispute["disputed_remarks"]
+
+                # Refreshed every run (not sticky like disputed_by above) — an AMNS invoice that's
+                # moved on from "Approved" since the last scrape must have these cleared, not left
+                # showing a stale actor from while it was still Approved.
+                action = last_actions.get(smartpal_id) if smartpal_id in amns_approved_ids else None
+                values["last_actioned_by"] = action["last_actioned_by"] if action else None
+                values["last_actioned_at"] = action["last_actioned_at"] if action else None
 
                 existing = db.query(SmartpalInvoiceEntry).filter(
                     SmartpalInvoiceEntry.smartpal_invoice_id == smartpal_id
