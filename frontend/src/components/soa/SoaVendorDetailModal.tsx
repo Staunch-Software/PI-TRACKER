@@ -1,14 +1,62 @@
+import { useState } from 'react';
 import type { SoaLineItem } from '../../shared';
 import { formatAmount, formatDate } from '../../lib/format';
+import { api, ApiError } from '../../lib/api';
 import { SoaMatchBadge } from './SoaMatchBadge';
+import { SoaVendorMailModal } from './SoaVendorMailModal';
 
 interface Props {
   vendorLabel: string;
+  canonicalDomain: string;
   items: SoaLineItem[];
   onClose: () => void;
 }
 
-export function SoaVendorDetailModal({ vendorLabel, items, onClose }: Props) {
+function DownloadIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+      <polyline points="7 10 12 15 17 10"></polyline>
+      <line x1="12" y1="15" x2="12" y2="3"></line>
+    </svg>
+  );
+}
+
+function MailIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="2" y="4" width="20" height="16" rx="2" />
+      <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
+    </svg>
+  );
+}
+
+export function SoaVendorDetailModal({ vendorLabel, canonicalDomain, items, onClose }: Props) {
+  const [mailModalOpen, setMailModalOpen] = useState(false);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState(false);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+
+  async function handleDownload() {
+    setDownloadError(null);
+    setDownloading(true);
+    try {
+      const { blob, filename } = await api.getBlob(`/soa-entries/vendor/${encodeURIComponent(canonicalDomain)}/export`);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename ?? `SOA_${vendorLabel}.xlsx`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setDownloadError(err instanceof ApiError ? err.message : 'Failed to download Excel.');
+    } finally {
+      setDownloading(false);
+    }
+  }
+
   return (
     <div className="modal-overlay soa-modal-overlay" onClick={onClose}>
       <div className="modal-panel soa-modal-panel" onClick={(e) => e.stopPropagation()}>
@@ -22,10 +70,35 @@ export function SoaVendorDetailModal({ vendorLabel, items, onClose }: Props) {
               — {items.length} line item{items.length === 1 ? '' : 's'}
             </span>
           </h2>
-          <button className="soa-modal-close-icon" onClick={onClose} aria-label="Close">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button
+              type="button"
+              className="attachment-view-btn"
+              title="Download as Excel"
+              onClick={handleDownload}
+              disabled={downloading}
+            >
+              <DownloadIcon />
+            </button>
+            <button
+              type="button"
+              className="attachment-view-btn"
+              title="Email these line items"
+              onClick={() => setMailModalOpen(true)}
+            >
+              <MailIcon />
+            </button>
+            <button className="soa-modal-close-icon" onClick={onClose} aria-label="Close">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+            </button>
+          </div>
         </div>
+        {(downloadError || successMessage) && (
+          <div style={{ padding: '10px 32px 0' }}>
+            {downloadError && <p className="form-error" style={{ margin: 0 }}>{downloadError}</p>}
+            {successMessage && <p style={{ margin: 0, color: 'var(--color-success, #16a34a)', fontSize: 13 }}>{successMessage}</p>}
+          </div>
+        )}
         <div className="modal-body soa-modal-body">
           <div className="pir-table-scroll" style={{ border: 'none', borderRadius: 0 }}>
             <table className="data-table" style={{ margin: 0 }}>
@@ -64,6 +137,14 @@ export function SoaVendorDetailModal({ vendorLabel, items, onClose }: Props) {
           </button>
         </div>
       </div>
+
+      {mailModalOpen && (
+        <SoaVendorMailModal
+          canonicalDomain={canonicalDomain}
+          onClose={() => setMailModalOpen(false)}
+          onSuccess={(message) => setSuccessMessage(message)}
+        />
+      )}
     </div>
   );
 }

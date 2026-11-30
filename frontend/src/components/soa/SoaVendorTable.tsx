@@ -175,6 +175,7 @@ export function SoaVendorTable({ items }: Props) {
       {selectedVendor && (
         <SoaVendorDetailModal
           vendorLabel={selectedVendor.vendorLabel}
+          canonicalDomain={selectedVendor.canonicalDomain}
           items={selectedVendor.items}
           onClose={() => setSelectedVendor(null)}
         />

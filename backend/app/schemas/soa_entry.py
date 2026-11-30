@@ -90,3 +90,35 @@ class PaymentStatusCheckResult(CamelModel):
     total_rows: int
     found_count: int
     not_found_count: int
+
+
+class SoaVendorMailPreview(CamelModel):
+    """Preview for the "download/mail this vendor's current line items" flow off
+    SoaVendorDetailModal — mirrors PreviewPendingSummaryEmailResponse's shape (subject,
+    fromMailbox, default recipients, attachment + item count, htmlBody) so the frontend modal
+    can follow the exact same preview-then-send pattern as Pending Items' summary email."""
+
+    vendor_label: str
+    subject: str
+    from_mailbox: str
+    default_to_emails: list[str]
+    default_cc_emails: list[str]
+    attachment_filename: str
+    items_count: int
+    html_body: str
+
+
+class SoaVendorMailSendRequest(CamelModel):
+    subject: str
+    to_emails: list[str]
+    cc_emails: list[str] = []
+
+
+class SoaVendorMailSendResult(CamelModel):
+    sent: bool
+    recipients: list[str]
+    cc_recipients: list[str]
+    subject: str
+    from_mailbox: str
+    attachment_filename: str
+    items_count: int

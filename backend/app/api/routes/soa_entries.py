@@ -2,12 +2,15 @@ import io
 from collections import Counter
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
+from html import escape as html_escape
 
 import openpyxl
+from openpyxl.styles import Alignment, Font
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, UploadFile, status
+from fastapi.responses import StreamingResponse
 
 from app.api.deps import require_module_access, require_roles
 from app.core.enums import UserRole
@@ -21,7 +24,11 @@ from app.schemas.soa_entry import (
     SoaLineItemOut,
     SoaManualUploadResult,
     SoaRematchResult,
+    SoaVendorMailPreview,
+    SoaVendorMailSendRequest,
+    SoaVendorMailSendResult,
 )
+from app.services.pi_reminder_mailer import send_mail, validate_recipient_emails
 from app.services.pir_vessel_matcher import normalize_vessel_name
 from app.services.soa_scraper.ingest import create_or_supersede_soa_document
 from app.services.soa_scraper.line_item_extractor import ExtractedLineItem, extract_line_items
@@ -357,4 +364,220 @@ async def check_payment_status(
         "total_rows": len(out_rows),
         "found_count": found_count,
         "not_found_count": len(out_rows) - found_count,
+    }
+
+
+# --- Per-vendor download/email of the current SOA line items (SoaVendorDetailModal) -------------
+#
+# Same data SoaVendorDetailModal already renders for one vendor — offered here as a downloadable
+# workbook and as an email a user can send to whoever needs to action it ("Please process the
+# below..."), following the same preview-then-send pattern as Pending Items' summary email
+# (preview-summary-email/send-summary-email in pending_items.py).
+
+
+def _fetch_vendor_current_line_items(db: Session, canonical_domain: str) -> list:
+    rows = db.execute(
+        text(
+            f"""
+            SELECT sli.*, v.name AS vessel_name,
+                   sd.vendor_name_raw, sd.sender_email, sd.sender_domain, sd.canonical_domain, sd.has_attachment,
+                   sd.subject AS soa_subject, sd.received_at AS soa_received_at
+            {_BASE_QUERY}
+            WHERE sd.canonical_domain = :canonical_domain
+            ORDER BY sli.invoice_number
+            """
+        ),
+        {"canonical_domain": canonical_domain},
+    ).mappings().all()
+    if not rows:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No current SOA found for this vendor")
+    return rows
+
+
+def _vendor_label(rows: list) -> str:
+    return rows[0]["vendor_name_raw"] or rows[0]["canonical_domain"]
+
+
+def _vendor_attachment_filename(vendor_label: str) -> str:
+    safe = "".join(c if c.isalnum() or c in " -_" else "_" for c in vendor_label).strip() or "Vendor"
+    return f"SOA_{safe.replace(' ', '_')}_{datetime.now().strftime('%Y%m%d')}.xlsx"
+
+
+def _build_vendor_line_items_workbook(vendor_label: str, rows: list):
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "SOA Line Items"[:31]
+
+    headers = ["Invoice No.", "Vessel", "Invoice Date", "Amount", "Remaining", "Currency", "Match Status"]
+    ws.append([f"SOA Line Items — {vendor_label}"])
+    ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(headers))
+    ws.cell(row=1, column=1).font = Font(bold=True, size=13, color="1E3A5F")
+    ws.append([])
+    ws.append(headers)
+    for col in range(1, len(headers) + 1):
+        cell = ws.cell(row=3, column=col)
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = openpyxl.styles.PatternFill("solid", fgColor="1E3A5F")
+        cell.alignment = Alignment(horizontal="center")
+
+    for row in rows:
+        match_status = row["match_status_label"] or row["match_source"]
+        ws.append(
+            [
+                row["invoice_number"],
+                row["vessel_name"] or row["vessel_name_raw"] or "—",
+                row["invoice_date"].isoformat() if row["invoice_date"] else "—",
+                float(row["amount"]) if row["amount"] is not None else None,
+                float(row["remaining_amount"]) if row["remaining_amount"] is not None else None,
+                row["currency"] or "—",
+                match_status,
+            ]
+        )
+
+    for col, width in zip("ABCDEFG", [22, 20, 14, 14, 14, 10, 22]):
+        ws.column_dimensions[col].width = width
+
+    return wb
+
+
+def _build_vendor_line_items_html(vendor_label: str, rows: list) -> str:
+    row_html = "".join(
+        f"""
+        <tr>
+          <td style="padding:8px 12px;border:1px solid #E2E8F0;font-weight:600;">{html_escape(str(r['invoice_number']))}</td>
+          <td style="padding:8px 12px;border:1px solid #E2E8F0;">{html_escape(str(r['vessel_name'] or r['vessel_name_raw'] or '—'))}</td>
+          <td style="padding:8px 12px;border:1px solid #E2E8F0;">{html_escape(r['invoice_date'].isoformat() if r['invoice_date'] else '—')}</td>
+          <td style="padding:8px 12px;border:1px solid #E2E8F0;text-align:right;">{html_escape(f"{r['amount']:,.2f}" if r['amount'] is not None else '—')}</td>
+          <td style="padding:8px 12px;border:1px solid #E2E8F0;text-align:right;">{html_escape(f"{r['remaining_amount']:,.2f}" if r['remaining_amount'] is not None else '—')}</td>
+          <td style="padding:8px 12px;border:1px solid #E2E8F0;">{html_escape(r['currency'] or '—')}</td>
+          <td style="padding:8px 12px;border:1px solid #E2E8F0;">{html_escape(str(r['match_status_label'] or r['match_source']))}</td>
+        </tr>
+        """
+        for r in rows
+    )
+
+    return f"""
+    <div style="font-family:Arial,Helvetica,sans-serif;color:#1E293B;">
+      <p>Hello,</p>
+      <p>Please process the below Statement of Account line items for <strong>{html_escape(vendor_label)}</strong>.</p>
+      <table style="border-collapse:collapse;margin-top:12px;width:100%;">
+        <thead>
+          <tr style="background:#1E3A5F;color:#FFFFFF;">
+            <th style="padding:8px 12px;border:1px solid #1E3A5F;text-align:left;">Invoice No.</th>
+            <th style="padding:8px 12px;border:1px solid #1E3A5F;text-align:left;">Vessel</th>
+            <th style="padding:8px 12px;border:1px solid #1E3A5F;text-align:left;">Invoice Date</th>
+            <th style="padding:8px 12px;border:1px solid #1E3A5F;text-align:right;">Amount</th>
+            <th style="padding:8px 12px;border:1px solid #1E3A5F;text-align:right;">Remaining</th>
+            <th style="padding:8px 12px;border:1px solid #1E3A5F;text-align:left;">Currency</th>
+            <th style="padding:8px 12px;border:1px solid #1E3A5F;text-align:left;">Match Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {row_html}
+        </tbody>
+      </table>
+      <p style="margin-top:16px;color:#64748B;font-size:12px;">
+        The full workbook is attached for reference. This is an automated export from the SOA Tracker.
+      </p>
+    </div>
+    """
+
+
+@router.get("/vendor/{canonical_domain}/export")
+def export_vendor_line_items(
+    canonical_domain: str,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_module_access("soa")),
+):
+    rows = _fetch_vendor_current_line_items(db, canonical_domain)
+    vendor_label = _vendor_label(rows)
+    wb = _build_vendor_line_items_workbook(vendor_label, rows)
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+
+    filename = _vendor_attachment_filename(vendor_label)
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.post("/vendor/{canonical_domain}/mail-preview", response_model=SoaVendorMailPreview)
+def preview_vendor_mail(
+    canonical_domain: str,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_module_access("soa")),
+) -> dict:
+    rows = _fetch_vendor_current_line_items(db, canonical_domain)
+    vendor_label = _vendor_label(rows)
+
+    return {
+        "vendor_label": vendor_label,
+        "subject": f"SOA Line Items — {vendor_label} — Please Process",
+        "from_mailbox": "data@ozellar.com",
+        "default_to_emails": [],
+        "default_cc_emails": [],
+        "attachment_filename": _vendor_attachment_filename(vendor_label),
+        "items_count": len(rows),
+        "html_body": _build_vendor_line_items_html(vendor_label, rows),
+    }
+
+
+@router.post("/vendor/{canonical_domain}/mail-send", response_model=SoaVendorMailSendResult)
+def send_vendor_mail(
+    canonical_domain: str,
+    payload: SoaVendorMailSendRequest,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_roles(UserRole.ADMIN, UserRole.EDITOR)),
+    __: User = Depends(require_module_access("soa")),
+) -> dict:
+    rows = _fetch_vendor_current_line_items(db, canonical_domain)
+    vendor_label = _vendor_label(rows)
+
+    recipients = sorted({e.strip() for e in payload.to_emails if e and e.strip()})
+    cc_recipients = sorted({e.strip() for e in payload.cc_emails if e and e.strip()})
+    if not recipients:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Please provide at least one recipient.")
+
+    error = validate_recipient_emails(recipients + cc_recipients)
+    if error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=error)
+
+    wb = _build_vendor_line_items_workbook(vendor_label, rows)
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    attachment_filename = _vendor_attachment_filename(vendor_label)
+    subject = payload.subject.strip() or f"SOA Line Items — {vendor_label} — Please Process"
+    from_mailbox = "data@ozellar.com"
+
+    try:
+        send_mail(
+            to_emails=recipients,
+            subject=subject,
+            html_body=_build_vendor_line_items_html(vendor_label, rows),
+            from_mailbox=from_mailbox,
+            cc_emails=cc_recipients,
+            attachments=[
+                {
+                    "name": attachment_filename,
+                    "contentType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "contentBytes": buf.getvalue(),
+                }
+            ],
+        )
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Failed to send email: {e}") from e
+
+    return {
+        "sent": True,
+        "recipients": recipients,
+        "cc_recipients": cc_recipients,
+        "subject": subject,
+        "from_mailbox": from_mailbox,
+        "attachment_filename": attachment_filename,
+        "items_count": len(rows),
     }

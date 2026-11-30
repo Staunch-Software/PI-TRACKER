@@ -687,6 +687,29 @@ export interface PaymentStatusCheckResult {
   notFoundCount: number;
 }
 
+// Mirrors backend/app/schemas/soa_entry.py SoaVendorMailPreview/SoaVendorMailSendResult — the
+// "download/mail this vendor's current line items" flow off SoaVendorDetailModal.
+export interface SoaVendorMailPreview {
+  vendorLabel: string;
+  subject: string;
+  fromMailbox: string;
+  defaultToEmails: string[];
+  defaultCcEmails: string[];
+  attachmentFilename: string;
+  itemsCount: number;
+  htmlBody: string;
+}
+
+export interface SoaVendorMailSendResult {
+  sent: boolean;
+  recipients: string[];
+  ccRecipients: string[];
+  subject: string;
+  fromMailbox: string;
+  attachmentFilename: string;
+  itemsCount: number;
+}
+
 // ── Landing Reports ──────────────────────────────────────────────────────────────
 
 // Mirrors backend/app/schemas/landing_report.py LandingReportOut.
