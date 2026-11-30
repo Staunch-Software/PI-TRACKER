@@ -1,4 +1,5 @@
 from datetime import date, datetime
+from decimal import Decimal
 
 from app.schemas.base import CamelModel
 
@@ -29,6 +30,20 @@ class PendingItemOut(CamelModel):
     # reference_no stays SmartPAL's internal invoice_no for every Invoice-stage row regardless —
     # it's still the key the dispute-mail endpoints look the invoice up by.
     vendor_invoice_no: str | None = None
+    # Only populated for Purchase-Order-stage rows with owner_role == "Open PO" (confirmed with
+    # the user 2026-11-30). Joined live from smartpal_invoice_entries by its po_nos field against
+    # this PO's po_no (same join dd_tracker.py already uses) — a PO can have more than one invoice
+    # against it (partial invoicing), so invoice_amount is the SUM of every linked invoice's
+    # amount and invoice_count says how many there were. amount_difference (po_amount minus
+    # invoice_amount) is only populated when every linked invoice shares one currency and it
+    # matches po_currency — left null rather than risk subtracting across currencies.
+    po_amount: Decimal | None = None
+    po_currency: str | None = None
+    invoice_present: bool | None = None
+    invoice_count: int | None = None
+    invoice_amount: Decimal | None = None
+    invoice_currency: str | None = None
+    amount_difference: Decimal | None = None
 
 
 class PendingItemsFilterOptions(CamelModel):

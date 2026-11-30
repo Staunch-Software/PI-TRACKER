@@ -185,6 +185,12 @@ function formatDisplayDate(dateStr: string | null): string {
   }
 }
 
+function formatAmount(amount: number | null | undefined, currency: string | null | undefined): string {
+  if (amount === null || amount === undefined) return '—';
+  const formatted = amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return currency ? `${currency} ${formatted}` : formatted;
+}
+
 function getAgeingClass(days: number | null): string {
   if (days === null) return '';
   if (days > 90) return 'ageing-red';
@@ -1240,6 +1246,10 @@ export function PendingItemsPage() {
                           <col style={{ width: 220 }} />
                           <col style={{ width: 150 }} />
                           <col style={{ width: 190 }} />
+                          {ownerRoleFilter === 'Open PO' && <col style={{ width: 120 }} />}
+                          {ownerRoleFilter === 'Open PO' && <col style={{ width: 140 }} />}
+                          {ownerRoleFilter === 'Open PO' && <col style={{ width: 140 }} />}
+                          {ownerRoleFilter === 'Open PO' && <col style={{ width: 140 }} />}
                           <col style={{ width: 130 }} />
                           <col style={{ width: 130 }} />
                           <col style={{ width: 100 }} />
@@ -1251,6 +1261,10 @@ export function PendingItemsPage() {
                             <th onClick={() => handleSort('title')}>Title / Description {sortIndicator('title')}</th>
                             <th onClick={() => handleSort('vesselName')}>Vessel {sortIndicator('vesselName')}</th>
                             <th onClick={() => handleSort('vendor')}>Vendor {sortIndicator('vendor')}</th>
+                            {ownerRoleFilter === 'Open PO' && <th>Invoice Present</th>}
+                            {ownerRoleFilter === 'Open PO' && <th>PO Amount</th>}
+                            {ownerRoleFilter === 'Open PO' && <th>Invoice Amount</th>}
+                            {ownerRoleFilter === 'Open PO' && <th>Difference</th>}
                             <th onClick={() => handleSort('status')}>Status {sortIndicator('status')}</th>
                             <th onClick={() => handleSort('ownerName')}>Owner {sortIndicator('ownerName')}</th>
                             <th onClick={() => handleSort('ageingDays')}>Ageing {sortIndicator('ageingDays')}</th>
@@ -1264,6 +1278,28 @@ export function PendingItemsPage() {
                               <td className="pr-title-cell" title={item.title ?? ''}>{item.title ?? '—'}</td>
                               <td className="vessel-name-cell">{item.vesselName ?? '—'}</td>
                               <td>{item.vendor ?? '—'}</td>
+                              {ownerRoleFilter === 'Open PO' && (
+                                <td>
+                                  <span className={`invoice-present-pill ${item.invoicePresent ? 'invoice-present-yes' : 'invoice-present-no'}`}>
+                                    {item.invoicePresent ? `Yes${item.invoiceCount && item.invoiceCount > 1 ? ` (${item.invoiceCount})` : ''}` : 'No'}
+                                  </span>
+                                </td>
+                              )}
+                              {ownerRoleFilter === 'Open PO' && (
+                                <td className="amount-cell">{formatAmount(item.poAmount, item.poCurrency)}</td>
+                              )}
+                              {ownerRoleFilter === 'Open PO' && (
+                                <td className="amount-cell">
+                                  {item.invoicePresent ? formatAmount(item.invoiceAmount, item.invoiceCurrency) : '—'}
+                                </td>
+                              )}
+                              {ownerRoleFilter === 'Open PO' && (
+                                <td className="amount-cell">
+                                  {item.amountDifference !== null && item.amountDifference !== undefined
+                                    ? formatAmount(item.amountDifference, item.poCurrency)
+                                    : '—'}
+                                </td>
+                              )}
                               <td>{renderStatusPill(stage, item.status, item.ownerRole, { disputedBy: item.disputedBy, disputedAt: item.disputedAt, disputedRemarks: item.disputedRemarks })}</td>
                               <td className="owner-cell">
                                 <span className={`owner-role-badge-text ${item.ownerRole === 'TSI' ? 'role-tsi' : item.ownerRole === 'TA' ? 'role-ta' : item.ownerRole === 'Open PO' ? 'role-openpo' : 'role-disputed'}`}>{roleLabel(item.ownerRole)}</span>
@@ -1279,7 +1315,7 @@ export function PendingItemsPage() {
                           ))}
                           {itemsQuery.data && itemsQuery.data.items.length === 0 && (
                             <tr>
-                              <td colSpan={8} className="pending-items-empty">
+                              <td colSpan={ownerRoleFilter === 'Open PO' ? 12 : 8} className="pending-items-empty">
                                 No purchase orders match the current filters.
                               </td>
                             </tr>

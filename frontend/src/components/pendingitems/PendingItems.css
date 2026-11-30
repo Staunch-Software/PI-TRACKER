@@ -826,6 +826,31 @@ body:has(.pending-items-page) .page-content {
   color: #0e7490;
 }
 
+.invoice-present-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.invoice-present-pill.invoice-present-yes {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.invoice-present-pill.invoice-present-no {
+  background: #f1f5f9;
+  color: #64748b;
+}
+
+.amount-cell {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .dispute-details-cell {
   font-size: 12px;
   line-height: 1.4;

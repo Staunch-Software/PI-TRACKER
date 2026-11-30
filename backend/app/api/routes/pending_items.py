@@ -254,6 +254,24 @@ def _compute_pending_items(db: Session) -> list[PendingItemOut]:
     # that's somehow both "Open" and still mid-approval showing up twice.
     open_po_nos: set[str] = set()
     open_pos = db.query(PoEntry).filter(PoEntry.is_open_po.is_(True)).all()
+
+    # Invoice-present / PO vs invoice amount columns (confirmed with the user 2026-11-30, Open PO
+    # bucket only) — joined by smartpal_invoice_entries.po_nos against this PO's po_no, same join
+    # dd_tracker.py already uses. Batched up front (one query for every open PO) rather than
+    # per-row, and grouped into a list per po_no rather than dd_tracker's "keep most recent" — a PO
+    # can have more than one invoice against it (partial invoicing), and here we actually need to
+    # sum all of them rather than show just one.
+    open_po_invoices: dict[str, list[SmartpalInvoiceEntry]] = defaultdict(list)
+    if open_pos:
+        invoice_rows = (
+            db.query(SmartpalInvoiceEntry)
+            .filter(SmartpalInvoiceEntry.po_nos.in_([po.po_no for po in open_pos]))
+            .all()
+        )
+        for inv in invoice_rows:
+            if inv.po_nos:
+                open_po_invoices[inv.po_nos].append(inv)
+
     for po in open_pos:
         if _normalize_category(po.req_category) in _EXCLUDED_CATEGORIES:
             continue
@@ -262,6 +280,25 @@ def _compute_pending_items(db: Session) -> list[PendingItemOut]:
             continue
         open_po_nos.add(po.po_no)
         reference_date = po.approved_date or po.created_date
+
+        linked_invoices = open_po_invoices.get(po.po_no, [])
+        invoice_amount = None
+        invoice_currency = None
+        amount_difference = None
+        if linked_invoices:
+            amounts = [inv.amount for inv in linked_invoices if inv.amount is not None]
+            invoice_amount = sum(amounts) if amounts else None
+            currencies = {inv.currency_code for inv in linked_invoices if inv.currency_code}
+            invoice_currency = next(iter(currencies)) if len(currencies) == 1 else None
+            if (
+                invoice_amount is not None
+                and invoice_currency is not None
+                and po.base_currency is not None
+                and invoice_currency == po.base_currency
+                and po.base_amount is not None
+            ):
+                amount_difference = po.base_amount - invoice_amount
+
         items.append(
             PendingItemOut(
                 stage="Purchase Order",
@@ -278,6 +315,13 @@ def _compute_pending_items(db: Session) -> list[PendingItemOut]:
                 critical=po.critical,
                 department=None,
                 req_category=po.req_category,
+                po_amount=po.base_amount,
+                po_currency=po.base_currency,
+                invoice_present=bool(linked_invoices),
+                invoice_count=len(linked_invoices),
+                invoice_amount=invoice_amount,
+                invoice_currency=invoice_currency,
+                amount_difference=amount_difference,
             )
         )
 

@@ -169,6 +169,13 @@ export interface PendingItem {
   disputedAt?: string | null;
   disputedRemarks?: string | null;
   vendorInvoiceNo?: string | null;
+  poAmount?: number | null;
+  poCurrency?: string | null;
+  invoicePresent?: boolean | null;
+  invoiceCount?: number | null;
+  invoiceAmount?: number | null;
+  invoiceCurrency?: string | null;
+  amountDifference?: number | null;
 }
 
 export interface PendingItemsFilterOptions {
