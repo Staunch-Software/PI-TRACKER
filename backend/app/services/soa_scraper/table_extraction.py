@@ -16,6 +16,7 @@
 # ===========================================================================
 import io
 import logging
+import re
 from dataclasses import dataclass, field
 
 import openpyxl
@@ -106,11 +107,23 @@ def pdf_tables(data: bytes) -> list[Table]:
         with pdfplumber.open(io.BytesIO(data)) as pdf:
             for page_no, page in enumerate(pdf.pages, start=1):
                 page_text = page.extract_text() or ""
-                for pt in page.find_tables():
-                    rows = _extract_table_rows(page, pt)
-                    rows = [r for r in rows if any(c for c in r)]
-                    if rows:
-                        tables.append(Table(rows=rows, context_text=page_text, source=f"PDF page {page_no}"))
+                page_tables = page.find_tables()
+                if page_tables:
+                    for pt in page_tables:
+                        rows = _extract_table_rows(page, pt)
+                        rows = [r for r in rows if any(c for c in r)]
+                        if rows:
+                            tables.append(Table(rows=rows, context_text=page_text, source=f"PDF page {page_no}"))
+                else:
+                    # No ruled lines anywhere on the page at all — a borderless, whitespace-aligned
+                    # export (confirmed live: Hempel's SAP-style "Customer account statement", with
+                    # no drawn table gridlines whatsoever). page.find_tables() has nothing to find
+                    # there, so reconstruct columns from the words' own positions instead.
+                    for rows, context_text in _borderless_tables(page):
+                        if rows:
+                            tables.append(
+                                Table(rows=rows, context_text=context_text, source=f"PDF page {page_no} (borderless)")
+                            )
     except Exception:
         log.exception("Failed to extract tables from PDF attachment")
     return tables
@@ -183,6 +196,144 @@ def _rebuild_row_by_column(page, cells, column_bounds: list[tuple[float, float]]
                 buckets[i] = f"{buckets[i]} {word['text']}".strip()
                 break
     return buckets
+
+
+# --- Borderless (no ruled lines) PDF table reconstruction --------------------------------------
+#
+# A whitespace-aligned ledger/statement export (confirmed live: Hempel's SAP-style "Customer
+# account statement") draws no table lines at all — every "column" is just text positioned at a
+# consistent x-coordinate. Columns are rebuilt from word geometry: words on the same visual line
+# are clustered, split into cells wherever the horizontal gap between them is unusually wide (a
+# real inter-column gap, not normal word spacing), and a run of consecutive "look tabular" lines
+# (cell count >= 2 — plain prose/address lines never split this way) becomes one candidate table,
+# using whichever line in it has the most cells to define the real column x-centers.
+#
+# A logical row can itself wrap onto a second physical line (a long invoice/PO number — confirmed
+# live) with no blank line or extra gap to mark it as a continuation, so a vertical-gap heuristic
+# alone can't find row boundaries. Instead, a row only ends when the FIRST column acquires a new
+# value shaped like a date (this format's — and most ledger exports' — natural row key); anything
+# before that just keeps getting appended into the open row's columns. A row is allowed
+# at most one such continuation line — a second non-date line in a row signals the real line-item
+# table has ended (e.g. the "Balance / Amount due / Amount not due" totals that follow it, which
+# would otherwise get appended as garbage onto the last row).
+_WORD_GAP = 5.5  # smaller than a real inter-column gap, bigger than normal word-to-word spacing
+_LINE_TOP_TOLERANCE = 2.5
+_ROW_ANCHOR_DATE_RE = re.compile(
+    r"\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b|\b\d{4}-\d{1,2}-\d{1,2}\b|\b\d{1,2}\s+[A-Za-z]{3,9}\s+\d{2,4}\b"
+)
+
+
+def _cluster_words_into_lines(words: list[dict]) -> list[list[dict]]:
+    lines: list[list[dict]] = []
+    for word in sorted(words, key=lambda w: (w["top"], w["x0"])):
+        if lines and abs(lines[-1][0]["top"] - word["top"]) <= _LINE_TOP_TOLERANCE:
+            lines[-1].append(word)
+        else:
+            lines.append([word])
+    for line in lines:
+        line.sort(key=lambda w: w["x0"])
+    return lines
+
+
+def _split_line_into_cells(line_words: list[dict]) -> list[tuple[str, float]]:
+    """Returns (cell_text, cell_center_x) pairs, splitting wherever the gap to the next word is
+    wider than normal word spacing."""
+    cells: list[list[dict]] = [[line_words[0]]]
+    for word in line_words[1:]:
+        if word["x0"] - cells[-1][-1]["x1"] > _WORD_GAP:
+            cells.append([word])
+        else:
+            cells[-1].append(word)
+    return [
+        (" ".join(w["text"] for w in cell), (cell[0]["x0"] + cell[-1]["x1"]) / 2)
+        for cell in cells
+    ]
+
+
+def _borderless_tables(page) -> list[tuple[list[list[str]], str]]:
+    words = page.extract_words()
+    if not words:
+        return []
+    lines = _cluster_words_into_lines(words)
+    per_line_cells = [_split_line_into_cells(line) for line in lines]
+
+    # A run of consecutive lines that each split into >= 2 cells is a candidate table — plain
+    # prose/address text almost never has a gap that wide anywhere in it, so those lines stay at
+    # a single cell and break the run; the prose immediately before a run becomes its context_text
+    # (same "nearby non-table text" convention as html_tables' preceding-text / xlsx_tables' sheet
+    # title), since that's where this kind of statement names the vessel the run is for.
+    runs: list[list[list[tuple[str, float]]]] = []
+    contexts: list[str] = []
+    preceding_text_parts: list[str] = []
+    current: list[list[tuple[str, float]]] = []
+    for cells in per_line_cells:
+        if len(cells) >= 2:
+            if not current:
+                contexts.append(" ".join(preceding_text_parts))
+                preceding_text_parts = []
+            current.append(cells)
+        else:
+            if current:
+                runs.append(current)
+                current = []
+            if cells:
+                preceding_text_parts.append(cells[0][0])
+    if current:
+        runs.append(current)
+
+    results: list[tuple[list[list[str]], str]] = []
+    for run, context_text in zip(runs, contexts):
+        if len(run) < 2:
+            continue
+        best = max(run, key=len)
+        if len(best) < 3:
+            continue
+        col_centers = [center for _, center in best]
+        rows = _merge_borderless_rows(run, col_centers)
+        if rows:
+            results.append((rows, context_text))
+    return results
+
+
+def _merge_borderless_rows(run: list[list[tuple[str, float]]], col_centers: list[float]) -> list[list[str]]:
+    rows: list[list[str]] = []
+    pending: list[str] | None = None
+    continuations_used = 0
+    for line_cells in run:
+        bucket = ["" for _ in col_centers]
+        for text, center in line_cells:
+            nearest = min(range(len(col_centers)), key=lambda i: abs(col_centers[i] - center))
+            bucket[nearest] = f"{bucket[nearest]} {text}".strip()
+
+        if pending is None:
+            pending = bucket
+            continuations_used = 0
+            continue
+
+        if _ROW_ANCHOR_DATE_RE.search(bucket[0]):
+            rows.append(pending)
+            pending = bucket
+            continuations_used = 0
+        elif continuations_used < 1:
+            for i, value in enumerate(bucket):
+                if not value:
+                    continue
+                if pending[i] and pending[i][-1] in "-/.":
+                    pending[i] += value
+                elif pending[i]:
+                    pending[i] += f" {value}"
+                else:
+                    pending[i] = value
+            continuations_used += 1
+        else:
+            # Already absorbed this row's one allowed continuation line — a further non-date line
+            # isn't part of the table at all (e.g. the totals/ageing-summary lines that follow a
+            # borderless statement's line-item table), so stop here rather than appending garbage.
+            break
+
+    if pending is not None:
+        rows.append(pending)
+    return rows
 
 
 def extract_all_tables(body_html: str, attachments: list[dict]) -> list[Table]:
