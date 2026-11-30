@@ -1,9 +1,37 @@
 import { useState } from 'react';
 import type { SoaLineItem } from '../../shared';
-import { formatAmount, formatDate } from '../../lib/format';
+import { formatAmount, formatDate, formatDateTime } from '../../lib/format';
 import { api, ApiError } from '../../lib/api';
+import { roleLabel } from '../../shared/roleLabels';
 import { SoaMatchBadge } from './SoaMatchBadge';
 import { SoaVendorMailModal } from './SoaVendorMailModal';
+
+function renderActionDetail(item: SoaLineItem) {
+  switch (item.actionOwnerRole) {
+    case 'DISPUTED':
+      return (
+        <div className="soa-action-detail soa-action-detail-disputed">
+          <span className="soa-action-detail-primary">Disputed by {item.disputedBy ?? 'Unknown'}</span>
+          {item.disputedAt && <span className="soa-action-detail-secondary">{formatDateTime(item.disputedAt)}</span>}
+          {item.disputedRemarks && <span className="soa-action-detail-secondary">{item.disputedRemarks}</span>}
+        </div>
+      );
+    case 'TSI':
+    case 'TA':
+      return (
+        <div className="soa-action-detail">
+          <span className="soa-action-detail-primary">Pending with {roleLabel(item.actionOwnerRole)}</span>
+          <span className="soa-action-detail-secondary">{item.actionOwnerName}</span>
+        </div>
+      );
+    case 'AMNS_INTERNAL':
+      return <span className="soa-action-detail-primary">With AMNS internal approver</span>;
+    case 'COMPLETED':
+      return <span style={{ color: 'var(--color-text-muted)' }}>Completed</span>;
+    default:
+      return <span style={{ color: 'var(--color-text-muted)' }}>—</span>;
+  }
+}
 
 interface Props {
   vendorLabel: string;
@@ -110,7 +138,8 @@ export function SoaVendorDetailModal({ vendorLabel, canonicalDomain, items, onCl
                   <th>Amount</th>
                   <th>Remaining</th>
                   <th>Currency</th>
-                  <th style={{ paddingRight: '32px', whiteSpace: 'nowrap', width: '260px' }}>Match Status</th>
+                  <th style={{ whiteSpace: 'nowrap', width: '200px' }}>Match Status</th>
+                  <th style={{ paddingRight: '32px', width: '220px' }}>Action / Dispute</th>
                 </tr>
               </thead>
               <tbody>
@@ -122,9 +151,10 @@ export function SoaVendorDetailModal({ vendorLabel, canonicalDomain, items, onCl
                     <td style={{ fontWeight: 500 }}>{formatAmount(item.amount)}</td>
                     <td style={{ fontWeight: 500 }}>{formatAmount(item.remainingAmount)}</td>
                     <td><span className="soa-currency-badge">{item.currency ?? '—'}</span></td>
-                    <td style={{ paddingRight: '32px', whiteSpace: 'nowrap', overflow: 'visible', textOverflow: 'clip' }}>
+                    <td style={{ whiteSpace: 'nowrap', overflow: 'visible', textOverflow: 'clip' }}>
                       <SoaMatchBadge matchSource={item.matchSource} matchStatusLabel={item.matchStatusLabel} />
                     </td>
+                    <td style={{ paddingRight: '32px' }}>{renderActionDetail(item)}</td>
                   </tr>
                 ))}
               </tbody>

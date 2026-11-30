@@ -634,6 +634,15 @@ export interface SoaLineItem {
   matchedEntryId: string | null;
   matchedAt: string | null;
 
+  // Who needs to act next on the matched SmartPAL invoice right now (or who disputed it) — see
+  // backend's _attach_action_details. Null whenever the match isn't a SmartPAL invoice or the
+  // vessel has no known TSI/TA in-charge.
+  actionOwnerRole: 'TSI' | 'TA' | 'DISPUTED' | 'AMNS_INTERNAL' | 'COMPLETED' | null;
+  actionOwnerName: string | null;
+  disputedBy: string | null;
+  disputedAt: string | null;
+  disputedRemarks: string | null;
+
   vendorNameRaw: string | null;
   senderEmail: string;
   senderDomain: string;

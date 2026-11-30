@@ -15,6 +15,7 @@ from fastapi.responses import StreamingResponse
 from app.api.deps import require_module_access, require_roles
 from app.core.enums import UserRole
 from app.db.session import get_db
+from app.models.smartpal_invoice_entry import SmartpalInvoiceEntry
 from app.models.user import User
 from app.models.vessel import Vessel
 from app.schemas.common import PaginatedResult
@@ -28,6 +29,7 @@ from app.schemas.soa_entry import (
     SoaVendorMailSendRequest,
     SoaVendorMailSendResult,
 )
+from app.services import vessel_owners
 from app.services.pi_reminder_mailer import send_mail, validate_recipient_emails
 from app.services.pir_vessel_matcher import normalize_vessel_name
 from app.services.soa_scraper.ingest import create_or_supersede_soa_document
@@ -56,6 +58,72 @@ _SORTABLE_COLUMNS = {
     "matchSource": "sli.match_source",
     "soaReceivedAt": "sd.received_at",
 }
+
+
+def _attach_action_details(rows: list, db: Session) -> list[dict]:
+    """Enriches each SOA line item row with who needs to act next right now (or who disputed it),
+    reusing the exact TSI/TA ownership rules api/routes/pending_items.py applies to its Invoice
+    stage (see app/services/vessel_owners.py) so the SOA vendor detail modal never disagrees with
+    Pending Items about whose turn it is. Only possible when the row's current match is a
+    SmartPAL invoice — a PIR/INVOICE_MAIL/NONE match, or a vessel with no known TSI/TA in-charge,
+    leaves these fields null."""
+    out = [dict(row) for row in rows]
+
+    smartpal_ids = {
+        row["matched_entry_id"] for row in out if row["match_source"] == "SMARTPAL" and row["matched_entry_id"]
+    }
+    entries_by_id: dict = {}
+    if smartpal_ids:
+        for entry in db.execute(select(SmartpalInvoiceEntry).where(SmartpalInvoiceEntry.id.in_(smartpal_ids))).scalars():
+            entries_by_id[entry.id] = entry
+
+    for row in out:
+        row["action_owner_role"] = None
+        row["action_owner_name"] = None
+        row["disputed_by"] = None
+        row["disputed_at"] = None
+        row["disputed_remarks"] = None
+
+        entry = entries_by_id.get(row["matched_entry_id"]) if row["match_source"] == "SMARTPAL" else None
+        if entry is None:
+            continue
+
+        vessel_name = row["vessel_name"] or row["vessel_name_raw"]
+        status = (entry.status or "").strip()
+
+        if status == "Disputed":
+            row["action_owner_role"] = "DISPUTED"
+            row["disputed_by"] = entry.disputed_by
+            row["disputed_at"] = entry.disputed_at
+            row["disputed_remarks"] = entry.disputed_remarks
+        elif status.lower().startswith("pending"):
+            owner_role, owner_name = vessel_owners.owner(vessel_name, "TA")
+            if owner_name:
+                row["action_owner_role"] = owner_role
+                row["action_owner_name"] = owner_name
+        elif status == "Finally Approved":
+            row["action_owner_role"] = "COMPLETED"
+        elif status == "Approved":
+            # Same AMNS last-actioned-by check as pending_items.py's Invoice stage — an "Approved"
+            # AMNS invoice isn't necessarily with the vessel's TSI yet (see
+            # SmartpalInvoiceEntry.last_actioned_by docstring).
+            vessel_upper = (vessel_name or "").strip().upper()
+            if vessel_upper in vessel_owners.AMNS_VESSEL_NAMES_UPPER:
+                tsi_name, ta_name = vessel_owners.VESSEL_OWNERS.get(vessel_upper, (None, None))
+                last_actor = (entry.last_actioned_by or "").strip().lower()
+                if ta_name and last_actor and ta_name.lower() in last_actor:
+                    row["action_owner_role"] = "TSI"
+                    row["action_owner_name"] = tsi_name
+                else:
+                    row["action_owner_role"] = "AMNS_INTERNAL"
+            else:
+                owner_role, owner_name = vessel_owners.owner(vessel_name, "TSI")
+                if owner_name:
+                    row["action_owner_role"] = owner_role
+                    row["action_owner_name"] = owner_name
+        # else: Rejected/Cancelled/other SmartPAL status — no actionable owner, leave null.
+
+    return out
 
 
 def _build_where_clause(search: str | None, match_source: str | None, vessel_id: str | None) -> tuple[str, dict]:
@@ -116,7 +184,7 @@ def list_soa_entries(
         params,
     ).mappings().all()
 
-    return {"items": [dict(row) for row in rows], "total": total, "page": page, "page_size": page_size}
+    return {"items": _attach_action_details(rows, db), "total": total, "page": page, "page_size": page_size}
 
 
 @router.get("/kpis", response_model=SoaKpisOut)
@@ -391,11 +459,29 @@ def _fetch_vendor_current_line_items(db: Session, canonical_domain: str) -> list
     ).mappings().all()
     if not rows:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No current SOA found for this vendor")
-    return rows
+    return _attach_action_details(rows, db)
 
 
 def _vendor_label(rows: list) -> str:
     return rows[0]["vendor_name_raw"] or rows[0]["canonical_domain"]
+
+
+def _action_detail_text(row: dict) -> str:
+    """Plain-text rendering of action_owner_role/_name/disputed_* for the Excel export and the
+    mail body — mirrors what SoaVendorDetailModal shows in its own "Action / Dispute" column."""
+    role = row.get("action_owner_role")
+    if role == "DISPUTED":
+        who = row.get("disputed_by") or "Unknown"
+        remarks = row.get("disputed_remarks")
+        return f"Disputed by {who}" + (f" — {remarks}" if remarks else "")
+    if role in ("TSI", "TA"):
+        name = row.get("action_owner_name") or "—"
+        return f"Pending with {vessel_owners.ROLE_DISPLAY_NAMES[role]} ({name})"
+    if role == "AMNS_INTERNAL":
+        return "With AMNS internal approver"
+    if role == "COMPLETED":
+        return "Completed"
+    return "—"
 
 
 def _vendor_attachment_filename(vendor_label: str) -> str:
@@ -408,7 +494,7 @@ def _build_vendor_line_items_workbook(vendor_label: str, rows: list):
     ws = wb.active
     ws.title = "SOA Line Items"[:31]
 
-    headers = ["Invoice No.", "Vessel", "Invoice Date", "Amount", "Remaining", "Currency", "Match Status"]
+    headers = ["Invoice No.", "Vessel", "Invoice Date", "Amount", "Remaining", "Currency", "Match Status", "Action / Dispute"]
     ws.append([f"SOA Line Items — {vendor_label}"])
     ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(headers))
     ws.cell(row=1, column=1).font = Font(bold=True, size=13, color="1E3A5F")
@@ -431,10 +517,11 @@ def _build_vendor_line_items_workbook(vendor_label: str, rows: list):
                 float(row["remaining_amount"]) if row["remaining_amount"] is not None else None,
                 row["currency"] or "—",
                 match_status,
+                _action_detail_text(row),
             ]
         )
 
-    for col, width in zip("ABCDEFG", [22, 20, 14, 14, 14, 10, 22]):
+    for col, width in zip("ABCDEFGH", [22, 20, 14, 14, 14, 10, 22, 32]):
         ws.column_dimensions[col].width = width
 
     return wb
@@ -451,6 +538,7 @@ def _build_vendor_line_items_html(vendor_label: str, rows: list) -> str:
           <td style="padding:8px 12px;border:1px solid #E2E8F0;text-align:right;">{html_escape(f"{r['remaining_amount']:,.2f}" if r['remaining_amount'] is not None else '—')}</td>
           <td style="padding:8px 12px;border:1px solid #E2E8F0;">{html_escape(r['currency'] or '—')}</td>
           <td style="padding:8px 12px;border:1px solid #E2E8F0;">{html_escape(str(r['match_status_label'] or r['match_source']))}</td>
+          <td style="padding:8px 12px;border:1px solid #E2E8F0;">{html_escape(_action_detail_text(r))}</td>
         </tr>
         """
         for r in rows
@@ -470,6 +558,7 @@ def _build_vendor_line_items_html(vendor_label: str, rows: list) -> str:
             <th style="padding:8px 12px;border:1px solid #1E3A5F;text-align:right;">Remaining</th>
             <th style="padding:8px 12px;border:1px solid #1E3A5F;text-align:left;">Currency</th>
             <th style="padding:8px 12px;border:1px solid #1E3A5F;text-align:left;">Match Status</th>
+            <th style="padding:8px 12px;border:1px solid #1E3A5F;text-align:left;">Action / Dispute</th>
           </tr>
         </thead>
         <tbody>

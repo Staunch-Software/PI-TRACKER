@@ -25,6 +25,7 @@ from app.models.smartpal_invoice_entry import SmartpalInvoiceEntry
 from app.models.pending_weekly_snapshot import PendingWeeklySnapshot
 from app.models.user import User
 from app.models.vendor_master_entry import VendorMasterEntry
+from app.services import vessel_owners
 from app.services.pi_reminder_mailer import send_mail, validate_recipient_emails
 from app.services.po_scraper.scraper import _EXCLUDED_CATEGORIES, _normalize_category
 from app.schemas.common import PaginatedResult
@@ -60,7 +61,7 @@ _OWNER_ROLES = ("TSI", "TA")
 # Display-only names for the internal 'TSI'/'TA' role keys (kept as-is everywhere else - query
 # params, User.rank, and every internal comparison in this module still use 'TSI'/'TA'). This is
 # what a human actually reads in a generated Excel report or email body.
-ROLE_DISPLAY_NAMES = {"TSI": "Vessel Manager", "TA": "Purchaser"}
+ROLE_DISPLAY_NAMES = vessel_owners.ROLE_DISPLAY_NAMES
 # "Disputed" (Invoice stage) and "Open PO" (Purchase Order stage) are each their own separate
 # bucket, not folded into either team's normal pending queue — confirmed with the user 2026-11-26
 # (Disputed) and 2026-11-27 (Open PO). Kept out of _OWNER_ROLES (used for the TSI/TA-only counts
@@ -84,31 +85,12 @@ def _validate_recipients(recipients: list[str], cc_recipients: list[str]) -> Non
     if err:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=err)
 
-# Vessel -> (TSI, TA) assignment, provided by the user 2026-11-15. No DB table for this yet — it's
-# a short, infrequently-changed list, so it lives here as code rather than behind an admin screen.
-# A vessel not in this mapping contributes no rows to this report at all.
-_VESSEL_OWNERS: dict[str, tuple[str, str]] = {
-    "AMNSI MAXIMUS": ("Murtuza", "Sunil"),
-    "AMNSI STALLION": ("Murtuza", "Sunil"),
-    "GCL GANGA": ("Gaurav", "Jayasri"),
-    "GCL TAPI": ("Murtuza", "Bharath"),
-    "AM UMANG": ("Abhisek", "Gayathri"),
-    "AMNS TUFMAX": ("Abhinav", "Viswa"),
-    "AMNS POLAR": ("Abhinav", "Viswa"),
-    "GCL SARASWATI": ("Abhinav", "Bharath"),
-    "GCL FOS": ("Gaurav", "Bharath"),
-    "GCL SABARMATI": ("Pavan", "Bharath"),
-    "GCL YAMUNA": ("Gaurav", "Jayasri"),
-    "GCL NARMADA": ("Pavan", "Viswa"),
-    "AM KIRTI": ("Pavan", "Gayathri"),
-    "AM TARANG": ("Pavan", "Sunil"),
-}
-
-# Exact-match against inv.vessel_name.strip().upper() — the 4 AMNS-fleet vessels whose invoices
-# need the last_actioned_by check above (see that comment / SmartpalInvoiceEntry.last_actioned_by
-# docstring). Same 4 vessels as approved_invoice_scraper.AMNS_VESSEL_NAMES, just upper-cased to
-# match this file's own vessel_name normalization instead of SmartPAL's title-case.
-_AMNS_VESSEL_NAMES_UPPER = {"AMNS POLAR", "AMNS TUFMAX", "AMNSI MAXIMUS", "AMNSI STALLION"}
+# Vessel -> (TSI, TA) assignment and the AMNS-fleet set — factored out to
+# app/services/vessel_owners.py since the SOA vendor-detail modal's action-owner column needs the
+# exact same mapping/rules. A vessel outside that mapping contributes no rows to this report at
+# all.
+_VESSEL_OWNERS = vessel_owners.VESSEL_OWNERS
+_AMNS_VESSEL_NAMES_UPPER = vessel_owners.AMNS_VESSEL_NAMES_UPPER
 
 # Verified email address lookup for TSI and TA in-charge personnel to prevent
 # any substring matching errors (e.g. "Viswa" matching "Jayasri Viswanathan" instead of "Viswanathan Narayanan")
@@ -193,10 +175,7 @@ def _owner(vessel_name: str | None, pending_side_role: str) -> tuple[str, str | 
     """pending_side_role is the role ('TSI' or 'TA') that owns the item while it's on the
     "pending" side of a stage; the other role owns it once that stage is approved. Returns
     (owner_role, owner_name) — owner_name is None for a vessel outside _VESSEL_OWNERS."""
-    tsi, ta = _VESSEL_OWNERS.get((vessel_name or "").strip().upper(), (None, None))
-    if pending_side_role == "TSI":
-        return "TSI", tsi
-    return "TA", ta
+    return vessel_owners.owner(vessel_name, pending_side_role)
 
 
 def _ageing(reference_date: date | None) -> int | None:

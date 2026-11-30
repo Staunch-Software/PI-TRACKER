@@ -27,6 +27,15 @@ class SoaLineItemOut(CamelModel):
     matched_entry_id: uuid.UUID | None
     matched_at: datetime | None
 
+    # Who needs to act next on the matched SmartPAL invoice right now (or who disputed it) — see
+    # api/routes/soa_entries.py's _attach_action_details. Null whenever the match isn't a SmartPAL
+    # invoice (PIR/INVOICE_MAIL/NONE) or the vessel has no known TSI/TA in-charge.
+    action_owner_role: str | None  # TSI | TA | DISPUTED | AMNS_INTERNAL | COMPLETED | None
+    action_owner_name: str | None
+    disputed_by: str | None
+    disputed_at: datetime | None
+    disputed_remarks: str | None
+
     # From the parent soa_documents row (see api/routes/soa_entries.py join) — vendor identity
     # is the SENDER's, never parsed out of the document body (see SoaDocument docstring).
     vendor_name_raw: str | None
