@@ -659,6 +659,27 @@ export interface SoaRematchResult {
   matchedCount: number;
 }
 
+// Mirrors backend/app/schemas/soa_entry.py PaymentStatusRow/PaymentStatusCheckResult — the daily
+// SAP "Payment Status" export (already-paid invoices) checked against our own records. A one-off
+// report, not a tracked document: nothing here is persisted.
+export interface PaymentStatusRow {
+  docRef: string;
+  vendorName: string | null;
+  amount: number | string | null;
+  currency: string | null;
+  docDate: string | null;
+  found: boolean;
+  matchSource: string;
+  matchStatusLabel: string | null;
+}
+
+export interface PaymentStatusCheckResult {
+  rows: PaymentStatusRow[];
+  totalRows: number;
+  foundCount: number;
+  notFoundCount: number;
+}
+
 // ── Landing Reports ──────────────────────────────────────────────────────────────
 
 // Mirrors backend/app/schemas/landing_report.py LandingReportOut.

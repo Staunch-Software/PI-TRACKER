@@ -1,7 +1,9 @@
+import io
 from collections import Counter
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
+import openpyxl
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
@@ -13,12 +15,20 @@ from app.db.session import get_db
 from app.models.user import User
 from app.models.vessel import Vessel
 from app.schemas.common import PaginatedResult
-from app.schemas.soa_entry import SoaKpisOut, SoaLineItemOut, SoaManualUploadResult, SoaRematchResult
+from app.schemas.soa_entry import (
+    PaymentStatusCheckResult,
+    SoaKpisOut,
+    SoaLineItemOut,
+    SoaManualUploadResult,
+    SoaRematchResult,
+)
 from app.services.pir_vessel_matcher import normalize_vessel_name
 from app.services.soa_scraper.ingest import create_or_supersede_soa_document
 from app.services.soa_scraper.line_item_extractor import ExtractedLineItem, extract_line_items
-from app.services.soa_scraper.matching import rematch_all_current_line_items
+from app.services.soa_scraper.matching import build_match_sources, match_invoice, rematch_all_current_line_items
+from app.services.soa_scraper.normalize import normalize_invoice_number
 from app.services.soa_scraper.table_extraction import pdf_tables, xlsx_tables
+from app.services.vendor_mapping_importer import normalize_vendor_name
 
 router = APIRouter(prefix="/soa-entries", tags=["soa-entries"])
 
@@ -237,3 +247,114 @@ async def manual_upload_soa(
     rematch_all_current_line_items(db)
 
     return {"soa_document_id": doc.id, "line_item_count": len(items), "unparsed": unparsed}
+
+
+# Expected header row of the daily SAP "Payment Status" export (an already-paid-invoices dump,
+# NOT a vendor SOA) — a fixed, known schema (unlike a vendor's own SOA layout), so this reads it
+# directly by column name rather than through the deterministic table/header-keyword extractor.
+_PAYMENT_STATUS_REQUIRED_COLUMNS = {"doc_ref", "vendor_name", "doc_date", "doc_curr", "amount_doc_curr"}
+
+
+def _parse_payment_status_workbook(data: bytes) -> list[dict]:
+    wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True)
+    ws = wb.worksheets[0]
+    rows_iter = ws.iter_rows(values_only=True)
+    header = [str(c).strip().lower() if c is not None else "" for c in next(rows_iter)]
+    col_index = {name: i for i, name in enumerate(header) if name}
+
+    missing = _PAYMENT_STATUS_REQUIRED_COLUMNS - col_index.keys()
+    if missing:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"This doesn't look like a Payment Status export — missing column(s): {', '.join(sorted(missing))}",
+        )
+
+    def cell(row: tuple, name: str):
+        idx = col_index.get(name)
+        return row[idx] if idx is not None and idx < len(row) else None
+
+    parsed = []
+    for row in rows_iter:
+        if not any(row):
+            continue
+        doc_ref = cell(row, "doc_ref")
+        if not doc_ref:
+            continue
+        doc_date = cell(row, "doc_date")
+        parsed.append(
+            {
+                "doc_ref": str(doc_ref).strip(),
+                "vendor_name": str(cell(row, "vendor_name") or "").strip() or None,
+                "amount": cell(row, "amount_doc_curr"),
+                "currency": str(cell(row, "doc_curr") or "").strip().upper() or None,
+                "doc_date": doc_date.date() if hasattr(doc_date, "date") else doc_date,
+            }
+        )
+    return parsed
+
+
+def _as_decimal(value) -> Decimal | None:
+    if value is None:
+        return None
+    try:
+        return Decimal(str(value))
+    except InvalidOperation:
+        return None
+
+
+@router.post("/payment-status-check", response_model=PaymentStatusCheckResult)
+async def check_payment_status(
+    file: UploadFile,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_roles(UserRole.ADMIN, UserRole.EDITOR)),
+    __: User = Depends(require_module_access("soa")),
+) -> dict:
+    """Cross-checks the daily SAP "Payment Status" export (invoices already paid, per Finance) —
+    NOT a vendor SOA — against our own records (SmartPAL, PIR, invoice-mail, and PI Tracker), so a
+    payment Finance made with nothing on our side surfaces for follow-up. doc_ref is used as the
+    invoice number (confirmed with the user — not a SAP-internal id in this export's convention);
+    when that doesn't match anything exactly, the same vendor+amount+date fallback match.py already
+    uses for SOA line items applies here too. Purely a report: nothing is persisted."""
+    filename = (file.filename or "").lower()
+    if not filename.endswith((".xlsx", ".xlsm")):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Please upload an .xlsx file")
+
+    parsed_rows = _parse_payment_status_workbook(await file.read())
+
+    exact_sources, fallback_sources = build_match_sources(db, include_pi_entries=True)
+
+    found_count = 0
+    out_rows = []
+    for row in parsed_rows:
+        amount = _as_decimal(row["amount"])
+        candidate_vendor_names = {normalize_vendor_name(row["vendor_name"])} if row["vendor_name"] else set()
+        source, label, _entry = match_invoice(
+            normalize_invoice_number(row["doc_ref"]),
+            exact_sources,
+            fallback_sources,
+            candidate_vendor_names,
+            amount,
+            row["currency"],
+            row["doc_date"],
+        )
+        found = source != "NONE"
+        found_count += int(found)
+        out_rows.append(
+            {
+                "doc_ref": row["doc_ref"],
+                "vendor_name": row["vendor_name"],
+                "amount": amount,
+                "currency": row["currency"],
+                "doc_date": row["doc_date"],
+                "found": found,
+                "match_source": source,
+                "match_status_label": label,
+            }
+        )
+
+    return {
+        "rows": out_rows,
+        "total_rows": len(out_rows),
+        "found_count": found_count,
+        "not_found_count": len(out_rows) - found_count,
+    }

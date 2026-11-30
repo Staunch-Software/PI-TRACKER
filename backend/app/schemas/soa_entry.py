@@ -68,3 +68,25 @@ class SoaManualUploadResult(CamelModel):
     soa_document_id: uuid.UUID
     line_item_count: int
     unparsed: bool  # true if no recognizable table/header was found (see line_item_extractor.py)
+
+
+class PaymentStatusRow(CamelModel):
+    """One row of the daily SAP "Payment Status" export (already-paid invoices), checked against
+    our own records — see api/routes/soa_entries.py's payment-status-check endpoint. Nothing here
+    is persisted; this is a one-off report, not a tracked document."""
+
+    doc_ref: str
+    vendor_name: str | None
+    amount: Decimal | None
+    currency: str | None
+    doc_date: date | None
+    found: bool
+    match_source: str  # SMARTPAL | PIR | INVOICE_MAIL | PI_TRACKER | NONE
+    match_status_label: str | None
+
+
+class PaymentStatusCheckResult(CamelModel):
+    rows: list[PaymentStatusRow]
+    total_rows: int
+    found_count: int
+    not_found_count: int

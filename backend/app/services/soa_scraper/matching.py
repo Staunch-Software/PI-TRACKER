@@ -36,13 +36,16 @@
 # can change without any new SOA arriving.
 # ===========================================================================
 import logging
+from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from decimal import Decimal
+from typing import Any, Callable
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.invoice_mail_entry import InvoiceMailEntry
+from app.models.pi_entry import PiEntry
 from app.models.pir_entry import PirEntry
 from app.models.smartpal_invoice_entry import SmartpalInvoiceEntry
 from app.models.soa_document import SoaDocument
@@ -158,15 +161,110 @@ def _fallback_match(
     return matches[0] if len(matches) == 1 else None
 
 
+def _build_pi_entries_index(db: Session) -> dict[str, PiEntry]:
+    """Mirrors _build_smartpal_index/_build_pir_index — used by the Payment Status Check (SAP
+    daily payment export) to also recognize an invoice that's tracked in PI Tracker even when it
+    has no SmartPAL/PIR/invoice-mail record at all, which SOA's own rematch never needed to check
+    since every CURRENT soa_line_item already starts from a vendor's own SOA, not from PI Tracker."""
+    index: dict[str, PiEntry] = {}
+    for entry in db.execute(select(PiEntry)).scalars():
+        if entry.invoice_no:
+            index.setdefault(normalize_invoice_number(entry.invoice_no), entry)
+    return index
+
+
+def _build_pi_entries_fallback_index(db: Session) -> dict[str, list[_FallbackRow]]:
+    index: dict[str, list[_FallbackRow]] = {}
+    rows = db.execute(
+        select(Vendor.name, PiEntry.amount_inr, PiEntry.fc_amount, PiEntry.currency, PiEntry.payment_date, PiEntry)
+        .join(Vendor, PiEntry.vendor_id == Vendor.id)
+    ).all()
+    for vendor_name, amount_inr, fc_amount, currency, entry_date, entry in rows:
+        # Compare against the entry's OWN currency's native amount — amount_inr for an INR entry,
+        # fc_amount (the foreign-currency face value) for anything else — never amount_inr against
+        # a foreign-currency amount, which would never line up (see SmartpalInvoiceEntry/PirEntry's
+        # equivalent fallback indexes, which store a single native amount + its own currency code).
+        amount = amount_inr if currency == "INR" else fc_amount
+        if vendor_name and amount is not None:
+            index.setdefault(normalize_vendor_name(vendor_name), []).append((amount, currency, entry_date, entry))
+    return index
+
+
+@dataclass
+class MatchSource:
+    name: str
+    index: dict[str, Any]
+    status_label: Callable[[Any], str]
+
+
+@dataclass
+class FallbackMatchSource:
+    name: str
+    index: dict[str, list[_FallbackRow]]
+    status_label: Callable[[Any], str]
+
+
+def match_invoice(
+    normalized_number: str,
+    exact_sources: list[MatchSource],
+    fallback_sources: list[FallbackMatchSource],
+    candidate_vendor_names: set[str],
+    amount: Decimal | None,
+    currency: str | None,
+    invoice_date: date | None,
+) -> tuple[str, str | None, Any]:
+    """Checked in the order given: an exact invoice_number_normalized match in any exact_sources
+    entry wins outright; only once none of those match at all does a fallback_sources entry (same
+    vendor + exact amount + invoice_date within _FALLBACK_DATE_WINDOW_DAYS — see _fallback_match)
+    get a chance, suffixed "(amount/date match)" so it stays visually distinguishable from an exact
+    match. Returns (source_name, status_label, matched_entry) — source_name is "NONE" and the rest
+    None when nothing matched anywhere."""
+    for source in exact_sources:
+        entry = source.index.get(normalized_number)
+        if entry is not None:
+            return source.name, source.status_label(entry), entry
+
+    for fallback in fallback_sources:
+        entry = _fallback_match(candidate_vendor_names, amount, currency, invoice_date, fallback.index)
+        if entry is not None:
+            return fallback.name, f"{fallback.status_label(entry)} (amount/date match)", entry
+
+    return "NONE", None, None
+
+
+def build_match_sources(
+    db: Session, *, include_pi_entries: bool = False
+) -> tuple[list[MatchSource], list[FallbackMatchSource]]:
+    """Builds the (exact, fallback) source lists match_invoice checks against, in priority order.
+    Shared by rematch_all_current_line_items (SOA line items — unaffected, include_pi_entries
+    stays False there, so behavior is identical to before this was factored out) and the Payment
+    Status Check endpoint (api/routes/soa_entries.py), which additionally wants PI Tracker as a
+    4th, lowest-priority source — a paid invoice can be tracked there even with nothing in
+    SmartPAL/PIR/invoice-mail, which never applied to SOA line items (every one of those already
+    starts from a vendor's own SOA, not from PI Tracker)."""
+    exact_sources = [
+        MatchSource("SMARTPAL", _build_smartpal_index(db), lambda e: e.status or "Unknown SmartPAL Status"),
+        MatchSource("PIR", _build_pir_index(db), lambda e: "Needs Triage"),
+        MatchSource("INVOICE_MAIL", _build_invoice_mail_index(db), lambda e: "Known Only From Invoice Mail"),
+    ]
+    fallback_sources = [
+        FallbackMatchSource(
+            "SMARTPAL", _build_smartpal_fallback_index(db), lambda e: e.status or "Unknown SmartPAL Status"
+        ),
+        FallbackMatchSource("PIR", _build_pir_fallback_index(db), lambda e: "Needs Triage"),
+    ]
+    if include_pi_entries:
+        exact_sources.append(MatchSource("PI_TRACKER", _build_pi_entries_index(db), lambda e: "Tracked in PI Tracker"))
+        fallback_sources.append(
+            FallbackMatchSource("PI_TRACKER", _build_pi_entries_fallback_index(db), lambda e: "Tracked in PI Tracker")
+        )
+    return exact_sources, fallback_sources
+
+
 def rematch_all_current_line_items(db: Session) -> int:
     """Returns the number of line items (re)matched."""
-    smartpal_index = _build_smartpal_index(db)
-    pir_index = _build_pir_index(db)
-    invoice_mail_index = _build_invoice_mail_index(db)
-
+    exact_sources, fallback_sources = build_match_sources(db)
     vendor_bridge = _build_vendor_domain_bridge(db)
-    smartpal_fallback_index = _build_smartpal_fallback_index(db)
-    pir_fallback_index = _build_pir_fallback_index(db)
 
     rows = (
         db.execute(
@@ -179,46 +277,20 @@ def rematch_all_current_line_items(db: Session) -> int:
 
     now = datetime.now(timezone.utc)
     for item, canonical_domain in rows:
-        key = item.invoice_number_normalized
-
-        if key in smartpal_index:
-            entry = smartpal_index[key]
-            item.match_source = "SMARTPAL"
-            item.match_status_label = entry.status or "Unknown SmartPAL Status"
-            item.matched_entry_id = entry.id
-        elif key in pir_index:
-            entry = pir_index[key]
-            item.match_source = "PIR"
-            item.match_status_label = "Needs Triage"
-            item.matched_entry_id = entry.id
-        elif key in invoice_mail_index:
-            entry = invoice_mail_index[key]
-            item.match_source = "INVOICE_MAIL"
-            item.match_status_label = "Known Only From Invoice Mail"
-            item.matched_entry_id = entry.id
-        else:
-            candidate_vendor_names = vendor_bridge.get(canonical_domain, set())
-            compare_amount = item.amount if item.amount is not None else item.remaining_amount
-            fallback_entry = _fallback_match(
-                candidate_vendor_names, compare_amount, item.currency, item.invoice_date, smartpal_fallback_index
-            )
-            if fallback_entry:
-                item.match_source = "SMARTPAL"
-                item.match_status_label = f"{fallback_entry.status or 'Unknown SmartPAL Status'} (amount/date match)"
-                item.matched_entry_id = fallback_entry.id
-            else:
-                fallback_entry = _fallback_match(
-                    candidate_vendor_names, compare_amount, item.currency, item.invoice_date, pir_fallback_index
-                )
-                if fallback_entry:
-                    item.match_source = "PIR"
-                    item.match_status_label = "Needs Triage (amount/date match)"
-                    item.matched_entry_id = fallback_entry.id
-                else:
-                    item.match_source = "NONE"
-                    item.match_status_label = None
-                    item.matched_entry_id = None
-
+        candidate_vendor_names = vendor_bridge.get(canonical_domain, set())
+        compare_amount = item.amount if item.amount is not None else item.remaining_amount
+        source, label, entry = match_invoice(
+            item.invoice_number_normalized,
+            exact_sources,
+            fallback_sources,
+            candidate_vendor_names,
+            compare_amount,
+            item.currency,
+            item.invoice_date,
+        )
+        item.match_source = source
+        item.match_status_label = label
+        item.matched_entry_id = entry.id if entry is not None else None
         item.matched_at = now
 
     db.commit()

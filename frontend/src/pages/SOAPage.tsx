@@ -7,6 +7,7 @@ import { useRole } from '../auth/useRole';
 import { SoaKpiStrip } from '../components/soa/SoaKpiStrip';
 import { SoaVendorTable } from '../components/soa/SoaVendorTable';
 import { SoaManualUploadModal } from '../components/soa/SoaManualUploadModal';
+import { SoaPaymentStatusModal } from '../components/soa/SoaPaymentStatusModal';
 import './SOA.css';
 
 type MatchFilter = SoaMatchSource | 'ALL';
@@ -28,6 +29,7 @@ export function SOAPage() {
   const [matchFilter, setMatchFilter] = useState<MatchFilter>('ALL');
   const [search, setSearch] = useState('');
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
+  const [paymentStatusModalOpen, setPaymentStatusModalOpen] = useState(false);
   const { canEdit } = useRole();
   const queryClient = useQueryClient();
 
@@ -84,6 +86,18 @@ export function SOAPage() {
             <button
               type="button"
               className="soa-btn-primary"
+              style={{ background: 'var(--color-surface-alt, #fff)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+              onClick={() => setPaymentStatusModalOpen(true)}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M9 11l3 3L22 4"></path>
+                <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+              </svg>
+              Check Payment Status
+            </button>
+            <button
+              type="button"
+              className="soa-btn-primary"
               onClick={() => rematchMutation.mutate()}
               disabled={rematchMutation.isPending}
             >
@@ -135,6 +149,9 @@ export function SOAPage() {
 
       {uploadModalOpen && (
         <SoaManualUploadModal items={entriesQuery.data?.items ?? []} onClose={() => setUploadModalOpen(false)} />
+      )}
+      {paymentStatusModalOpen && (
+        <SoaPaymentStatusModal onClose={() => setPaymentStatusModalOpen(false)} />
       )}
     </div>
   );
