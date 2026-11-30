@@ -113,9 +113,59 @@ class PendingDashboardSummaryResponse(CamelModel):
     week_labels: list[str] = []
 
 
+class PendingStageSummaryVesselRow(CamelModel):
+    vessel_name: str
+    above_90_count: int
+    between_30_90_count: int
+    below_30_count: int
+    total_count: int
+    weekly_trend: list[int | None] = []
+    weekly_trend_statuses: list[str] = []
+    trend_diff: int = 0
+    trend_status: str = "neutral"
+
+
+class PendingStageSummaryOwnerGroup(CamelModel):
+    owner_name: str
+    owner_role: str  # "TSI" | "TA"
+    above_90_total: int
+    between_30_90_total: int
+    below_30_total: int
+    total_count: int
+    vessels: list[PendingStageSummaryVesselRow]
+    weekly_trend: list[int | None] = []
+    weekly_trend_statuses: list[str] = []
+    trend_diff: int = 0
+    trend_status: str = "neutral"
+
+
+class PendingStageSummaryTotals(CamelModel):
+    above_90_total: int
+    between_30_90_total: int
+    below_30_total: int
+    grand_total: int
+    weekly_trend: list[int | None] = []
+    weekly_trend_statuses: list[str] = []
+    trend_diff: int = 0
+    trend_status: str = "neutral"
+
+
+class PendingStageSummaryResponse(CamelModel):
+    stage: str
+    sub_filter: str = "all"  # "all" | "critical" | "ageing_90"
+    tsi_groups: list[PendingStageSummaryOwnerGroup]
+    ta_groups: list[PendingStageSummaryOwnerGroup]
+    tsi_totals: PendingStageSummaryTotals
+    ta_totals: PendingStageSummaryTotals
+    fleet_totals: PendingStageSummaryTotals
+    week_labels: list[str] = []
+
+
 class SendPendingSummaryEmailRequest(CamelModel):
     role: str = "ALL"  # "ALL", "TSI", "TA"
     stage: str | None = None
+    critical: bool | None = None
+    ageing_90: bool | None = None
     test_email: str | None = None
     subject: str | None = None
     to_emails: list[str] | None = None

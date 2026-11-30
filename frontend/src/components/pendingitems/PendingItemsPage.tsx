@@ -7,11 +7,15 @@ import type {
   PendingItem,
   PendingItemsCountEntry,
   PendingItemsFilterOptions,
-  PendingStageBreakdown,
+  PendingStageSummaryResponse,
 } from '../../shared';
 import { roleLabel } from '../../shared';
 import { SearchIcon } from '../common/SearchIcon';
 import { PendingDashboardPage } from './PendingDashboardPage';
+import {
+  PendingGroupedDetailedTable,
+  type GroupedSortColumn,
+} from './PendingGroupedDetailedTable';
 import { PendingItemsMailModal } from '../modals/PendingItemsMailModal';
 import { VesselPrMailModal } from '../modals/VesselPrMailModal';
 import { InvoiceDisputeMailModal } from '../modals/InvoiceDisputeMailModal';
@@ -69,31 +73,6 @@ function ListIcon() {
     </svg>
   );
 }
-
-function ChevronDownIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-      <polyline points="6 9 12 15 18 9" />
-    </svg>
-  );
-}
-
-const VESSEL_OWNER_MAP: Record<string, { tsi: string; ta: string }> = {
-  'AMNSI MAXIMUS': { tsi: 'Murtuza', ta: 'Sunil' },
-  'AMNSI STALLION': { tsi: 'Murtuza', ta: 'Sunil' },
-  'GCL GANGA': { tsi: 'Gaurav', ta: 'Jayasri' },
-  'GCL TAPI': { tsi: 'Murtuza', ta: 'Bharath' },
-  'AM UMANG': { tsi: 'Abhisek', ta: 'Gayathri' },
-  'AMNS TUFMAX': { tsi: 'Abhinav', ta: 'Viswa' },
-  'AMNS POLAR': { tsi: 'Abhinav', ta: 'Viswa' },
-  'GCL SARASWATI': { tsi: 'Abhinav', ta: 'Bharath' },
-  'GCL FOS': { tsi: 'Gaurav', ta: 'Bharath' },
-  'GCL SABARMATI': { tsi: 'Pavan', ta: 'Bharath' },
-  'GCL YAMUNA': { tsi: 'Gaurav', ta: 'Jayasri' },
-  'GCL NARMADA': { tsi: 'Pavan', ta: 'Viswa' },
-  'AM KIRTI': { tsi: 'Pavan', ta: 'Gayathri' },
-  'AM TARANG': { tsi: 'Pavan', ta: 'Sunil' },
-};
 
 function isCriticalPr(item: PendingItem): boolean {
   return item.critical === true;
@@ -163,15 +142,6 @@ function buildQueryParams(
   params.set('page', String(page));
   params.set('page_size', String(pageSize));
   return params;
-}
-
-function getInitials(name: string | null): string {
-  if (!name) return '??';
-  const parts = name.trim().split(/\s+/);
-  if (parts.length >= 2) {
-    return (parts[0][0] + parts[1][0]).toUpperCase();
-  }
-  return name.slice(0, 2).toUpperCase();
 }
 
 function formatDisplayDate(dateStr: string | null): string {
@@ -397,7 +367,6 @@ export function PendingItemsPage() {
 
   const [stage, setStage] = useState<Stage>('Requisition');
   const [ownerRoleFilter, setOwnerRoleFilter] = useState<OwnerRoleFilter>('ALL');
-  const [showBreakdown, setShowBreakdown] = useState(true);
   const [filters, setFilters] = useState<PendingItemFilters>(DEFAULT_FILTERS);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
@@ -414,13 +383,12 @@ export function PendingItemsPage() {
     vesselName: string;
     prType: 'critical' | 'ageing_90';
   } | null>(null);
-  const [collapsedVessels, setCollapsedVessels] = useState<Record<string, boolean>>({});
 
   const allRequisitionsQuery = useQuery({
     queryKey: ['all-requisitions-dataset'],
     queryFn: () =>
-      api.get<PaginatedResult<PendingItem>>('/pending-items?stage=Requisition&page=1&page_size=1000'),
-    enabled: stage === 'Requisition',
+      api.get<PaginatedResult<PendingItem>>('/pending-items?stage=Requisition&page=1&page_size=5000'),
+    enabled: activeView === 'items' && stage === 'Requisition',
     staleTime: 60_000,
   });
 
@@ -429,10 +397,12 @@ export function PendingItemsPage() {
   const reqAgeing90Items = useMemo(() => reqAllItems.filter(isAgeing90Pr), [reqAllItems]);
 
   const isCriticalTab = stage === 'Requisition' && prTab === 'critical';
+  const isAgeing90Tab = stage === 'Requisition' && prTab === 'ageing_90';
+  const isSpecialBucket = ownerRoleFilter === 'Disputed' || ownerRoleFilter === 'Open PO';
   const activePrList = reqAgeing90Items;
 
   const filteredReviewPrs = useMemo(() => {
-    return activePrList.filter((item) => {
+    const filtered = activePrList.filter((item) => {
       if (ownerRoleFilter !== 'ALL' && item.ownerRole !== ownerRoleFilter) {
         return false;
       }
@@ -455,21 +425,26 @@ export function PendingItemsPage() {
       }
       return true;
     });
-  }, [activePrList, ownerRoleFilter, filters]);
 
-  const vesselGroups = useMemo(() => {
-    const map: Record<string, PendingItem[]> = {};
-    for (const item of filteredReviewPrs) {
-      const vName = (item.vesselName || 'UNKNOWN VESSEL').trim().toUpperCase();
-      if (!map[vName]) map[vName] = [];
-      map[vName].push(item);
-    }
-    return Object.entries(map).sort((a, b) => {
-      const maxA = Math.max(...a[1].map((x) => x.ageingDays ?? 0), 0);
-      const maxB = Math.max(...b[1].map((x) => x.ageingDays ?? 0), 0);
-      if (maxB !== maxA) return maxB - maxA;
-      return b[1].length - a[1].length;
+    if (!sortBy) return filtered;
+    const dir = sortDir === 'asc' ? 1 : -1;
+    return [...filtered].sort((a, b) => {
+      if (sortBy === 'ageingDays') {
+        return ((a.ageingDays ?? -1) - (b.ageingDays ?? -1)) * dir;
+      }
+      if (sortBy === 'referenceDate') {
+        return (a.referenceDate || '').localeCompare(b.referenceDate || '') * dir;
+      }
+      const av = (a[sortBy] || '').toString().toLowerCase();
+      const bv = (b[sortBy] || '').toString().toLowerCase();
+      return av.localeCompare(bv) * dir;
     });
+  }, [activePrList, ownerRoleFilter, filters, sortBy, sortDir]);
+
+  const affectedVesselsCount = useMemo(() => {
+    return new Set(
+      filteredReviewPrs.map((x) => (x.vesselName || 'UNKNOWN VESSEL').trim().toUpperCase())
+    ).size;
   }, [filteredReviewPrs]);
 
   const allOverdueFleetPrs = reqAgeing90Items;
@@ -524,6 +499,14 @@ export function PendingItemsPage() {
     }
   }
 
+  function selectPrTab(next: 'all' | 'critical' | 'ageing_90') {
+    setPrTab(next);
+    setPage(1);
+    if (next === 'ageing_90' && filters.ageingBracket) {
+      setFilters((prev) => ({ ...prev, ageingBracket: '' }));
+    }
+  }
+
   function selectRoleFilter(next: OwnerRoleFilter) {
     setOwnerRoleFilter(next);
     setPage(1);
@@ -559,13 +542,19 @@ export function PendingItemsPage() {
     queryFn: () => api.get<PendingItemsFilterOptions>('/pending-items/filter-options'),
   });
 
-  const breakdownQuery = useQuery({
-    queryKey: ['pending-items-breakdown', stage, isCriticalTab],
-    queryFn: () =>
-      api.get<PendingStageBreakdown>(
-        `/pending-items/breakdown?stage=${stage}${isCriticalTab ? '&critical=true' : ''}`
-      ),
+  const stageSummaryQuery = useQuery({
+    queryKey: ['pending-items-stage-summary', stage, prTab],
+    queryFn: () => {
+      const params = new URLSearchParams({ stage });
+      if (stage === 'Requisition' && prTab === 'critical') {
+        params.set('critical', 'true');
+      } else if (stage === 'Requisition' && prTab === 'ageing_90') {
+        params.set('ageing_90', 'true');
+      }
+      return api.get<PendingStageSummaryResponse>(`/pending-items/stage-summary?${params.toString()}`);
+    },
     placeholderData: keepPreviousData,
+    enabled: activeView === 'items' && !isSpecialBucket,
   });
 
   const countsQuery = useQuery({
@@ -590,13 +579,17 @@ export function PendingItemsPage() {
     return countFor(s, 'TSI') + countFor(s, 'TA');
   }
 
+  const effectivePage = isSpecialBucket ? page : 1;
+  const effectivePageSize = isSpecialBucket ? pageSize : 5000;
+
   const itemsQuery = useQuery({
-    queryKey: ['pending-items', stage, ownerRoleFilter, filters, sortBy, sortDir, page, pageSize, isCriticalTab],
+    queryKey: ['pending-items', stage, ownerRoleFilter, filters, sortBy, sortDir, effectivePage, effectivePageSize, isCriticalTab],
     queryFn: () =>
       api.get<PaginatedResult<PendingItem>>(
-        `/pending-items?${buildQueryParams(stage, ownerRoleFilter, filters, sortBy, sortDir, page, pageSize, isCriticalTab ? true : null).toString()}`
+        `/pending-items?${buildQueryParams(stage, ownerRoleFilter, filters, sortBy, sortDir, effectivePage, effectivePageSize, isCriticalTab ? true : null).toString()}`
       ),
     placeholderData: keepPreviousData,
+    enabled: activeView === 'items' && !isAgeing90Tab,
   });
 
   const totalPages = itemsQuery.data ? Math.max(1, Math.ceil(itemsQuery.data.total / pageSize)) : 1;
@@ -605,7 +598,7 @@ export function PendingItemsPage() {
     setExportError(null);
     setIsExporting(true);
     try {
-      const params = buildQueryParams(stage, ownerRoleFilter, filters, sortBy, sortDir, page, pageSize, isCriticalTab ? true : null);
+      const params = buildQueryParams(stage, ownerRoleFilter, filters, sortBy, sortDir, 1, 5000, isCriticalTab ? true : null);
       params.delete('page');
       params.delete('page_size');
       const { blob, filename } = await api.getBlob(`/pending-items/export?${params.toString()}`);
@@ -640,11 +633,28 @@ export function PendingItemsPage() {
     return <span className="sort-indicator">{sortDir === 'asc' ? '▲' : '▼'}</span>;
   }
 
-  const breakdownData = breakdownQuery.data;
-  const filteredOwners = (breakdownData?.owners ?? []).filter((o) => {
-    if (ownerRoleFilter === 'ALL') return true;
-    return o.ownerRole === ownerRoleFilter;
-  });
+  const stageSummaryData = stageSummaryQuery.data;
+
+  function stageOverviewLabel(role: 'TSI' | 'TA'): string {
+    const rolePrefix = roleLabel(role);
+    if (stage === 'Requisition') {
+      if (prTab === 'critical') return `${rolePrefix} — Critical PRs`;
+      if (prTab === 'ageing_90') return `${rolePrefix} — 90+ Days Overdue PRs`;
+      return `${rolePrefix} — Requisitions`;
+    }
+    if (stage === 'Purchase Order') {
+      return `${rolePrefix} — Purchase Orders`;
+    }
+    return `${rolePrefix} — Invoices`;
+  }
+
+  const displayedItems = isAgeing90Tab ? filteredReviewPrs : (itemsQuery.data?.items ?? []);
+  const isTableLoading = isAgeing90Tab
+    ? allRequisitionsQuery.isLoading || (stageSummaryQuery.isLoading && !stageSummaryData)
+    : (itemsQuery.isLoading && !itemsQuery.data) || (!isSpecialBucket && stageSummaryQuery.isLoading && !stageSummaryData);
+  const isTableError = isAgeing90Tab
+    ? allRequisitionsQuery.isError || stageSummaryQuery.isError
+    : itemsQuery.isError || (!isSpecialBucket && stageSummaryQuery.isError);
 
   const totalForCurrentStage = stageTotal(stage);
   const tsiForCurrentStage = countFor(stage, 'TSI');
@@ -693,7 +703,7 @@ export function PendingItemsPage() {
         {activeView === 'items' && (
           <div className="tracker-page-count">
             <span className="count-number">
-              {stage === 'Requisition' && prTab !== 'all'
+              {stage === 'Requisition' && prTab === 'ageing_90'
                 ? filteredReviewPrs.length
                 : itemsQuery.data?.total ?? 0}
             </span>
@@ -733,7 +743,7 @@ export function PendingItemsPage() {
           <button
             type="button"
             className={`pending-pr-tab-btn ${prTab === 'all' ? 'active' : ''}`}
-            onClick={() => setPrTab('all')}
+            onClick={() => selectPrTab('all')}
           >
             <ListIcon />
             <span>All Pending PRs</span>
@@ -742,7 +752,7 @@ export function PendingItemsPage() {
           <button
             type="button"
             className={`pending-pr-tab-btn ${prTab === 'critical' ? 'active' : ''}`}
-            onClick={() => setPrTab('critical')}
+            onClick={() => selectPrTab('critical')}
           >
             <FlameIcon />
             <span>Critical PRs</span>
@@ -751,7 +761,7 @@ export function PendingItemsPage() {
           <button
             type="button"
             className={`pending-pr-tab-btn ${prTab === 'ageing_90' ? 'active' : ''}`}
-            onClick={() => setPrTab('ageing_90')}
+            onClick={() => selectPrTab('ageing_90')}
           >
             <ClockIcon />
             <span>90+ Days Ageing PRs</span>
@@ -842,98 +852,19 @@ export function PendingItemsPage() {
           )}
         </div>
 
-        {(stage !== 'Requisition' || prTab !== 'ageing_90') && (
+        {!isSpecialBucket && (
           <div className="pending-breakdown-meta">
             <span className="pending-breakdown-hint">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-              Click any owner or vessel to filter
+              Click any vessel row or count badge to view its detailed items inline
             </span>
-            <button
-              type="button"
-              className="pending-breakdown-toggle-btn"
-              onClick={() => setShowBreakdown((prev) => !prev)}
-            >
-              <span>{showBreakdown ? '▲ Hide Breakdown' : '▼ Show Breakdown'}</span>
-            </button>
           </div>
         )}
       </div>
 
-      {/* Dashboard style breakdown cards */}
-      {showBreakdown && (stage !== 'Requisition' || prTab !== 'ageing_90') && (
-        <div className="pending-breakdown-wrapper">
-          <div className="pending-cards-grid">
-            {filteredOwners.map((owner) => {
-              const isOwnerActive = filters.ownerName.includes(owner.ownerName);
-              const isTsi = owner.ownerRole === 'TSI';
-
-              return (
-                <div
-                  key={`${owner.ownerName}-${owner.ownerRole}`}
-                  className={`pending-owner-card ${isOwnerActive ? 'active' : ''}`}
-                  onClick={() => {
-                    if (isOwnerActive) {
-                      updateFilters({ ownerName: [] });
-                    } else {
-                      updateFilters({ ownerName: [owner.ownerName] });
-                    }
-                  }}
-                >
-                  <div className="pending-card-header">
-                    <div className="pending-card-header-left">
-                      <div className={`pending-card-avatar ${isTsi ? 'pending-card-avatar-tsi' : 'pending-card-avatar-ta'}`}>
-                        {getInitials(owner.ownerName)}
-                      </div>
-                      <span className="pending-card-owner-name">{owner.ownerName}</span>
-                      <span className={`pending-card-role-chip ${isTsi ? 'pending-card-role-chip-tsi' : 'pending-card-role-chip-ta'}`}>
-                        {roleLabel(owner.ownerRole)}
-                      </span>
-                    </div>
-
-                    <div className="pending-card-header-right">
-                      {isOwnerActive ? (
-                        <span className="pending-card-active-pill">
-                          Active <span className="pending-card-active-count">{owner.totalCount}</span>
-                        </span>
-                      ) : (
-                        <span className="pending-card-count">{owner.totalCount}</span>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="pending-card-vessels">
-                    {owner.vessels.map((v) => {
-                      const isVesselActive = filters.vesselName.includes(v.vesselName);
-                      return (
-                        <button
-                          key={v.vesselName}
-                          type="button"
-                          className={`pending-vessel-chip ${isVesselActive ? 'active' : ''}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (isVesselActive) {
-                              updateFilters({ vesselName: [] });
-                            } else {
-                              updateFilters({ vesselName: [v.vesselName] });
-                            }
-                          }}
-                        >
-                          <span>{v.vesselName}</span>
-                          <span className="pending-vessel-chip-count">{v.count}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {stage === 'Requisition' && prTab === 'ageing_90' ? (
+      {/* Executive Summary & KPI Header + Quick Vessel Bar for 90+ Days PRs */}
+      {isAgeing90Tab && (
         <>
-          {/* Executive Summary & KPI Header for 90+ Days PRs */}
           <div className="overdue-fleet-summary-card">
             <div className="overdue-fleet-summary-header">
               <div className="overdue-fleet-header-icon">
@@ -964,7 +895,7 @@ export function PendingItemsPage() {
                   <ShipIcon />
                 </div>
                 <div className="overdue-kpi-info">
-                  <span className="overdue-kpi-value">{vesselGroups.length}</span>
+                  <span className="overdue-kpi-value">{affectedVesselsCount}</span>
                   <span className="overdue-kpi-title">Vessels Affected</span>
                 </div>
                 <span className="overdue-kpi-badge badge-blue">Fleet</span>
@@ -1030,263 +961,57 @@ export function PendingItemsPage() {
             </div>
           )}
 
-          {/* Toolbar for 90+ Days Review */}
-          <div className="tracker-toolbar">
-            <div className="tracker-search-wrap">
-              <SearchIcon />
-              <input
-                type="search"
-                placeholder="Search PR no., vessel, equipment, owner…"
-                value={filters.search}
-                onChange={(e) => updateFilters({ search: e.target.value })}
-              />
-            </div>
-
-            <MultiSelectDropdown
-              label="All vessels"
-              values={filters.vesselName}
-              options={vesselOptions}
-              onChange={(vals) => updateFilters({ vesselName: vals })}
-            />
-
-            <Dropdown
-              label="All owners"
-              value={filters.ownerName[0] || ''}
-              options={ownerNameOptions}
-              onChange={(val) => updateFilters({ ownerName: val ? [val] : [] })}
-            />
-
-            <div className="tracker-toolbar-spacer" />
-          </div>
-
-          {/* Active filters bar */}
-          {hasAnyActiveFilter && (
-            <div className="pending-active-filters-bar">
-              <span className="pending-active-filters-label">Active Filters:</span>
-
-              {filters.search && (
-                <span className="pending-filter-chip">
-                  Search: &quot;{filters.search}&quot;
-                  <button
-                    type="button"
-                    className="pending-filter-chip-remove"
-                    onClick={() => updateFilters({ search: '' })}
-                    aria-label="Remove search filter"
-                  >
-                    ×
-                  </button>
-                </span>
-              )}
-
-              {filters.vesselName.map((v) => (
-                <span key={v} className="pending-filter-chip">
-                  Vessel: {v}
-                  <button
-                    type="button"
-                    className="pending-filter-chip-remove"
-                    onClick={() => updateFilters({ vesselName: filters.vesselName.filter((x) => x !== v) })}
-                    aria-label={`Remove ${v} filter`}
-                  >
-                    ×
-                  </button>
-                </span>
-              ))}
-
-              {filters.ownerName.map((o) => (
-                <span key={o} className="pending-filter-chip">
-                  Owner: {o}
-                  <button
-                    type="button"
-                    className="pending-filter-chip-remove"
-                    onClick={() => updateFilters({ ownerName: filters.ownerName.filter((x) => x !== o) })}
-                    aria-label={`Remove ${o} filter`}
-                  >
-                    ×
-                  </button>
-                </span>
-              ))}
-
-              <button type="button" className="pending-reset-all-btn" onClick={clearAllFilters}>
-                Reset all
-              </button>
-            </div>
-          )}
-
-          {/* Unified Spanned Vessel Table */}
-          {allRequisitionsQuery.isLoading ? (
-            <div className="tracker-table-card">
-              <div className="tracker-loading">
-                <div className="tracker-loading-spinner" />
-                <div>Loading 90+ days overdue requisitions…</div>
-              </div>
-            </div>
-          ) : vesselGroups.length === 0 ? (
-            <div className="pending-vessel-empty-state">
-              <div className="pending-vessel-empty-icon">
-                <ShipIcon />
-              </div>
-              <div className="pending-vessel-empty-title">No Overdue Requisitions Found</div>
-              <div className="pending-vessel-empty-desc">
-                No requisitions exceeding 90 days ageing match the current filters.
-              </div>
-            </div>
-          ) : (
-            <div className="tracker-table-shell" style={{ margin: '0 28px 24px' }}>
-              <div className="pending-items-scroll">
-                <table className="data-table pending-items-table pending-spanned-vessel-table">
-                  <colgroup>
-                    <col style={{ width: 230 }} />
-                    <col style={{ width: 170 }} />
-                    <col style={{ width: 105 }} />
-                    <col style={{ width: 85 }} />
-                    <col style={{ minWidth: 240 }} />
-                    <col style={{ width: 95 }} />
-                    <col style={{ width: 110 }} />
-                    <col style={{ width: 80 }} />
-                  </colgroup>
-                  <thead>
-                    <tr>
-                      <th>Vessel &amp; Technical Action</th>
-                      <th>PR Reference No.</th>
-                      <th>Created</th>
-                      <th>Department</th>
-                      <th>Description / Equipment</th>
-                      <th style={{ textAlign: 'center' }}>Priority</th>
-                      <th style={{ textAlign: 'center' }}>Status</th>
-                      <th style={{ textAlign: 'center' }}>Ageing</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {vesselGroups.map(([vName, items]) => {
-                      const owners = VESSEL_OWNER_MAP[vName] || { tsi: `${roleLabel('TSI')} In-Charge`, ta: `${roleLabel('TA')} In-Charge` };
-                      const maxAgeing = Math.max(...items.map((x) => x.ageingDays ?? 0), 0);
-
-                      return items.map((item, idx) => (
-                        <tr key={`${vName}-${item.referenceNo}-${idx}`} className={idx === 0 ? 'vessel-group-first-row' : ''}>
-                          {idx === 0 && (
-                            <td rowSpan={items.length} className="vessel-spanned-cell">
-                              <div className="vessel-spanned-content">
-                                <div className="vessel-spanned-card">
-                                  <div className="vessel-spanned-header">
-                                    <div className="vessel-ship-badge-icon">
-                                      <ShipIcon />
-                                    </div>
-                                    <div className="vessel-spanned-title-wrap">
-                                      <span className="vessel-spanned-name">{vName}</span>
-                                      <span className="vessel-spanned-fleet-tag">Active Fleet</span>
-                                    </div>
-                                  </div>
-
-                                  <div className="vessel-spanned-owners">
-                                    <span className="pending-vessel-owner-chip chip-tsi" title={`${roleLabel('TSI')}: ${owners.tsi}`}>
-                                      <span className="chip-prefix">{roleLabel('TSI')}</span>
-                                      <span className="chip-name">{owners.tsi}</span>
-                                    </span>
-                                    <span className="pending-vessel-owner-chip chip-ta" title={`${roleLabel('TA')}: ${owners.ta}`}>
-                                      <span className="chip-prefix">{roleLabel('TA')}</span>
-                                      <span className="chip-name">{owners.ta}</span>
-                                    </span>
-                                  </div>
-
-                                  <div className="vessel-spanned-metrics">
-                                    <div className="vessel-metric-pill metric-count">
-                                      <span className="metric-num">{items.length}</span>
-                                      <span className="metric-text">{items.length === 1 ? 'Overdue PR' : 'Overdue PRs'}</span>
-                                    </div>
-                                    <div className={`vessel-metric-pill ${maxAgeing >= 120 ? 'metric-max-urgent' : 'metric-max-warn'}`}>
-                                      <span className="metric-num">{maxAgeing}d</span>
-                                      <span className="metric-text">Max Age</span>
-                                    </div>
-                                  </div>
-
-                                  <button
-                                    type="button"
-                                    className="btn-vessel-review-mail"
-                                    onClick={() => setSelectedVesselMail({ vesselName: vName, prType: 'ageing_90' })}
-                                    title={`Send technical review inquiry email for ${vName}`}
-                                  >
-                                    <MailIcon />
-                                    <span>Review Email</span>
-                                  </button>
-                                </div>
-                              </div>
-                            </td>
-                          )}
-                          <td className="pr-reference-no-cell">{item.referenceNo ?? '—'}</td>
-                          <td style={{ whiteSpace: 'nowrap' }}>{formatDisplayDate(item.referenceDate)}</td>
-                          <td className="vessel-table-dept">{item.department || item.reqCategory || 'Technical'}</td>
-                          <td className="vessel-table-title" title={item.title ?? ''}>{item.title ?? '—'}</td>
-                          <td style={{ textAlign: 'center' }}>
-                            {item.critical ? (
-                              <span className="vessel-prio-badge badge-critical">CRITICAL</span>
-                            ) : (
-                              <span className="vessel-prio-badge badge-normal">{(item.priority || 'NORMAL').toUpperCase()}</span>
-                            )}
-                          </td>
-                          <td style={{ textAlign: 'center' }}>
-                            <span className="pending-status-pill status-approved">
-                              <span className="status-dot" />
-                              {item.status || 'Approved'}
-                            </span>
-                          </td>
-                          <td style={{ textAlign: 'center' }}>
-                            <span className={`ageing-chip ${getAgeingClass(item.ageingDays)}`}>
-                              {item.ageingDays !== null ? `${item.ageingDays}d` : '—'}
-                            </span>
-                          </td>
-                        </tr>
-                      ));
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
         </>
-      ) : (
-        <>
-          {/* Toolbar */}
-          <div className="tracker-toolbar">
-            <div className="tracker-search-wrap">
-              <SearchIcon />
-              <input
-                type="search"
-                placeholder={
-                  stage === 'Requisition'
-                    ? 'Search PR no., vessel, title, owner…'
-                    : stage === 'Purchase Order'
-                      ? 'Search PO no., vessel, vendor, title, owner…'
-                      : 'Search invoice no., vessel, vendor, owner…'
-                }
-                value={filters.search}
-                onChange={(e) => updateFilters({ search: e.target.value })}
-              />
-            </div>
+      )}
 
-            <MultiSelectDropdown
-              label="All vessels"
-              values={filters.vesselName}
-              options={vesselOptions}
-              onChange={(vals) => updateFilters({ vesselName: vals })}
-            />
+      {/* Toolbar */}
+      <div className="tracker-toolbar">
+        <div className="tracker-search-wrap">
+          <SearchIcon />
+          <input
+            type="search"
+            placeholder={
+              isAgeing90Tab
+                ? 'Search PR no., vessel, equipment, owner…'
+                : stage === 'Requisition'
+                  ? 'Search PR no., vessel, title, owner…'
+                  : stage === 'Purchase Order'
+                    ? 'Search PO no., vessel, vendor, title, owner…'
+                    : 'Search invoice no., vessel, vendor, owner…'
+            }
+            value={filters.search}
+            onChange={(e) => updateFilters({ search: e.target.value })}
+          />
+        </div>
 
-            <Dropdown
-              label="All owners"
-              value={filters.ownerName[0] || ''}
-              options={ownerNameOptions}
-              onChange={(val) => updateFilters({ ownerName: val ? [val] : [] })}
-            />
+        <MultiSelectDropdown
+          label="All vessels"
+          values={filters.vesselName}
+          options={vesselOptions}
+          onChange={(vals) => updateFilters({ vesselName: vals })}
+        />
 
-            <Dropdown
-              label="All Ageing"
-              value={filters.ageingBracket}
-              options={AGEING_OPTIONS}
-              onChange={(val) => updateFilters({ ageingBracket: val })}
-            />
+        <Dropdown
+          label="All owners"
+          value={filters.ownerName[0] || ''}
+          options={ownerNameOptions}
+          onChange={(val) => updateFilters({ ownerName: val ? [val] : [] })}
+        />
 
-            <div className="tracker-toolbar-spacer" />
+        {!isAgeing90Tab && (
+          <Dropdown
+            label="All Ageing"
+            value={filters.ageingBracket}
+            options={AGEING_OPTIONS}
+            onChange={(val) => updateFilters({ ageingBracket: val })}
+          />
+        )}
 
-            {ownerRoleFilter !== 'Disputed' && ownerRoleFilter !== 'Open PO' && (
+        <div className="tracker-toolbar-spacer" />
+
+        {!isAgeing90Tab && (
+          <>
+            {!isSpecialBucket && (
               <button
                 type="button"
                 className="btn-tracker-action btn-pending-mail-trigger"
@@ -1316,7 +1041,9 @@ export function PendingItemsPage() {
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
               {isExporting ? 'Exporting…' : 'Export to Excel'}
             </button>
-          </div>
+          </>
+        )}
+      </div>
 
           {/* Active filters bar */}
           {hasAnyActiveFilter && (
@@ -1392,8 +1119,9 @@ export function PendingItemsPage() {
             </div>
           )}
 
-          {itemsQuery.isLoading ? (
-            <div className="tracker-table-card">
+          {isSpecialBucket ? (
+            itemsQuery.isLoading ? (
+              <div className="tracker-table-card">
               <div className="tracker-loading">
                 <div className="tracker-loading-spinner" />
                 <div>Loading pending items…</div>
@@ -1653,9 +1381,113 @@ export function PendingItemsPage() {
                 </div>
               </div>
             </>
+            )
+          ) : (
+            <div className="pending-breakdown-wrapper pending-grouped-tables-wrapper">
+              {isTableLoading ? (
+                <div className="tracker-table-card">
+                  <div className="tracker-loading">
+                    <div className="tracker-loading-spinner" />
+                    <div>Loading {stage} items &amp; 5-week trend…</div>
+                  </div>
+                </div>
+              ) : isTableError ? (
+                <div className="tracker-table-card">
+                  <div className="tracker-error">Failed to load pending items.</div>
+                </div>
+              ) : stageSummaryData ? (
+                (() => {
+                  const tsiItemsCount = displayedItems.filter((i) => i.ownerRole === 'TSI').length;
+                  const taItemsCount = displayedItems.filter((i) => i.ownerRole === 'TA').length;
+
+                  const showTsi =
+                    tsiItemsCount > 0 &&
+                    (ownerRoleFilter === 'TSI' || ownerRoleFilter === 'ALL');
+                  const showTa =
+                    taItemsCount > 0 &&
+                    (ownerRoleFilter === 'TA' || ownerRoleFilter === 'ALL');
+
+                  const groupedSortBy: GroupedSortColumn | null =
+                    sortBy === 'vesselName' || sortBy === 'ownerName' ? null : sortBy;
+
+                  if (!showTsi && !showTa) {
+                    return (
+                      <div className="pending-vessel-empty-state" style={{ margin: 0 }}>
+                        <div className="pending-vessel-empty-icon">
+                          <ShipIcon />
+                        </div>
+                        <div className="pending-vessel-empty-title">No Pending Items Found</div>
+                        <div className="pending-vessel-empty-desc">
+                          No {stage.toLowerCase()} records match the current filters.
+                        </div>
+                        {hasAnyActiveFilter && (
+                          <button
+                            type="button"
+                            className="btn-tracker-action btn-tracker-secondary"
+                            onClick={clearAllFilters}
+                          >
+                            Reset Filters
+                          </button>
+                        )}
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div className="pending-dashboard-tables-container stage-summary-tables-container">
+                      {showTsi && (
+                        <PendingGroupedDetailedTable
+                          title={stageOverviewLabel('TSI')}
+                          role="TSI"
+                          stage={stage}
+                          subFilter={stageSummaryData.subFilter}
+                          items={displayedItems}
+                          summaryGroups={stageSummaryData.tsiGroups}
+                          summaryTotals={stageSummaryData.tsiTotals}
+                          weekLabels={stageSummaryData.weekLabels}
+                          hasActiveItemFilter={hasAnyActiveFilter}
+                          autoExpandMatches={hasAnyActiveFilter}
+                          selectedAgeingBracket={filters.ageingBracket}
+                          sortBy={groupedSortBy}
+                          sortDir={sortDir}
+                          onSort={handleSort}
+                          onVesselReviewEmail={
+                            isAgeing90Tab
+                              ? (vName) => setSelectedVesselMail({ vesselName: vName, prType: 'ageing_90' })
+                              : undefined
+                          }
+                        />
+                      )}
+
+                      {showTa && (
+                        <PendingGroupedDetailedTable
+                          title={stageOverviewLabel('TA')}
+                          role="TA"
+                          stage={stage}
+                          subFilter={stageSummaryData.subFilter}
+                          items={displayedItems}
+                          summaryGroups={stageSummaryData.taGroups}
+                          summaryTotals={stageSummaryData.taTotals}
+                          weekLabels={stageSummaryData.weekLabels}
+                          hasActiveItemFilter={hasAnyActiveFilter}
+                          autoExpandMatches={hasAnyActiveFilter}
+                          selectedAgeingBracket={filters.ageingBracket}
+                          sortBy={groupedSortBy}
+                          sortDir={sortDir}
+                          onSort={handleSort}
+                          onVesselReviewEmail={
+                            isAgeing90Tab
+                              ? (vName) => setSelectedVesselMail({ vesselName: vName, prType: 'ageing_90' })
+                              : undefined
+                          }
+                        />
+                      )}
+                    </div>
+                  );
+                })()
+              ) : null}
+            </div>
           )}
-        </>
-      )}
         </>
       )}
 
@@ -1663,6 +1495,7 @@ export function PendingItemsPage() {
         <PendingItemsMailModal
           role={ownerRoleFilter}
           stage={stage}
+          critical={isCriticalTab}
           onClose={() => setIsMailModalOpen(false)}
           onSuccess={(msg) => {
             setMailSuccessMessage(msg);

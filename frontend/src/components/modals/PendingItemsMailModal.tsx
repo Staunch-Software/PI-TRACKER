@@ -12,6 +12,7 @@ import './PendingItemsMailModal.css';
 interface Props {
   role: string; // 'ALL' | 'TSI' | 'TA'
   stage: string | null;
+  critical?: boolean;
   mode?: 'detailed' | 'dashboard';
   onClose: () => void;
   onSuccess: (message: string) => void;
@@ -134,7 +135,7 @@ function ArrowUpIcon() {
   );
 }
 
-export function PendingItemsMailModal({ role, stage, mode = 'detailed', onClose, onSuccess }: Props) {
+export function PendingItemsMailModal({ role, stage, critical = false, mode = 'detailed', onClose, onSuccess }: Props) {
   const isDashboard = mode === 'dashboard';
   const [subject, setSubject] = useState('');
   const [toEmails, setToEmails] = useState<string[]>([]);
@@ -159,11 +160,12 @@ export function PendingItemsMailModal({ role, stage, mode = 'detailed', onClose,
 
   // Fetch preview data and defaults from backend
   const { data: previewData, isLoading, error: fetchError } = useQuery({
-    queryKey: ['pending-items-mail-preview', mode, role, stage],
+    queryKey: ['pending-items-mail-preview', mode, role, stage, isDashboard ? false : critical],
     queryFn: () =>
       api.post<PreviewPendingSummaryEmailResponse>(previewEndpoint, {
         role,
         stage: isDashboard ? null : stage,
+        ...(isDashboard ? {} : critical ? { critical: true } : {}),
       }),
     staleTime: 60_000,
   });
@@ -186,6 +188,7 @@ export function PendingItemsMailModal({ role, stage, mode = 'detailed', onClose,
       api.post<SendPendingSummaryEmailResponse>(sendEndpoint, {
         role,
         stage: isDashboard ? null : stage,
+        ...(isDashboard ? {} : critical ? { critical: true } : {}),
         subject,
         toEmails,
         ccEmails,
@@ -401,7 +404,13 @@ export function PendingItemsMailModal({ role, stage, mode = 'detailed', onClose,
             </div>
             <div className="pending-mail-title-wrap">
               <h2>
-                <span>{isDashboard ? 'Send Dashboard & Trend Summary Email' : 'Send Pending Summary Email'}</span>
+                <span>
+                  {isDashboard
+                    ? 'Send Dashboard & Trend Summary Email'
+                    : critical
+                      ? 'Send Critical PRs & Trend Summary Email'
+                      : 'Send Pending & Trend Summary Email'}
+                </span>
                 <span
                   className={
                     role === 'TSI'
@@ -417,7 +426,7 @@ export function PendingItemsMailModal({ role, stage, mode = 'detailed', onClose,
               <p className="pending-mail-title-desc">
                 {isDashboard
                   ? 'Review recipient list, customize subject, and preview the generated 5-week trend HTML table and executive Excel attachment.'
-                  : 'Review recipient list, customize subject, and preview the generated HTML summary table and Excel attachment.'}
+                  : 'Review recipient list, customize subject, and preview the generated 5-week trend HTML summary table and Excel attachment.'}
               </p>
             </div>
           </div>
@@ -429,7 +438,7 @@ export function PendingItemsMailModal({ role, stage, mode = 'detailed', onClose,
         {isLoading ? (
           <div className="pending-mail-loading-state">
             <div className="pending-mail-spinner" />
-            <div>{isDashboard ? 'Generating email preview & 5-week trend summary…' : 'Generating email preview & ageing matrix table…'}</div>
+            <div>Generating email preview &amp; 5-week trend summary…</div>
           </div>
         ) : fetchError ? (
           <div className="modal-body">
@@ -695,7 +704,7 @@ export function PendingItemsMailModal({ role, stage, mode = 'detailed', onClose,
                       />
                     </div>
                     <div style={{ fontSize: '11.5px', color: '#64748B', marginTop: 6 }}>
-                      Exact HTML preview matching the email body and Excel Ageing Matrix summary sheet.
+                      Exact HTML preview matching the email body, 5-week trend, and attached Excel workbook.
                     </div>
                   </div>
                 )}

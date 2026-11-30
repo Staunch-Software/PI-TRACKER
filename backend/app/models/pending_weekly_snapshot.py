@@ -16,6 +16,8 @@ class PendingWeeklySnapshot(Base):
     po_count = Column(Integer, default=0, nullable=False)
     invoice_count = Column(Integer, default=0, nullable=False)
     total_count = Column(Integer, default=0, nullable=False)
+    critical_req_count = Column(Integer, nullable=True)
+    ageing_90_req_count = Column(Integer, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
     __table_args__ = (

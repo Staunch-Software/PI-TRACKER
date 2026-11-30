@@ -250,9 +250,59 @@ export interface PendingDashboardSummaryResponse {
   weekLabels?: string[];
 }
 
+export interface PendingStageSummaryVesselRow {
+  vesselName: string;
+  above90Count: number;
+  between3090Count: number;
+  below30Count: number;
+  totalCount: number;
+  weeklyTrend?: (number | null)[];
+  weeklyTrendStatuses?: ('increased_red' | 'increased_amber' | 'reduced_green' | 'neutral' | string)[];
+  trendDiff?: number;
+  trendStatus?: 'increased_red' | 'increased_amber' | 'reduced_green' | 'neutral' | string;
+}
+
+export interface PendingStageSummaryOwnerGroup {
+  ownerName: string;
+  ownerRole: 'TSI' | 'TA';
+  above90Total: number;
+  between3090Total: number;
+  below30Total: number;
+  totalCount: number;
+  vessels: PendingStageSummaryVesselRow[];
+  weeklyTrend?: (number | null)[];
+  weeklyTrendStatuses?: ('increased_red' | 'increased_amber' | 'reduced_green' | 'neutral' | string)[];
+  trendDiff?: number;
+  trendStatus?: 'increased_red' | 'increased_amber' | 'reduced_green' | 'neutral' | string;
+}
+
+export interface PendingStageSummaryTotals {
+  above90Total: number;
+  between3090Total: number;
+  below30Total: number;
+  grandTotal: number;
+  weeklyTrend?: (number | null)[];
+  weeklyTrendStatuses?: ('increased_red' | 'increased_amber' | 'reduced_green' | 'neutral' | string)[];
+  trendDiff?: number;
+  trendStatus?: 'increased_red' | 'increased_amber' | 'reduced_green' | 'neutral' | string;
+}
+
+export interface PendingStageSummaryResponse {
+  stage: string;
+  subFilter: 'all' | 'critical' | 'ageing_90' | string;
+  tsiGroups: PendingStageSummaryOwnerGroup[];
+  taGroups: PendingStageSummaryOwnerGroup[];
+  tsiTotals: PendingStageSummaryTotals;
+  taTotals: PendingStageSummaryTotals;
+  fleetTotals: PendingStageSummaryTotals;
+  weekLabels?: string[];
+}
+
 export interface SendPendingSummaryEmailRequest {
   role?: string;
   stage?: string | null;
+  critical?: boolean | null;
+  ageing90?: boolean | null;
   testEmail?: string | null;
   subject?: string | null;
   toEmails?: string[] | null;
