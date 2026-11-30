@@ -87,18 +87,18 @@ export function SoaManualUploadModal({ items, onClose }: Props) {
   }
 
   return (
-    <div className="modal-overlay soa-modal-overlay" onClick={onClose}>
-      <div className="modal-panel soa-modal-panel" style={{ maxWidth: 520 }} onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header soa-modal-header">
-          <h2 className="soa-modal-title">Upload SOA Manually</h2>
-          <button className="soa-modal-close-icon" onClick={onClose} aria-label="Close">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal-panel user-modal soa-upload-modal-panel" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">
+          <h2>Upload SOA Manually</h2>
+          <button className="modal-close" onClick={onClose} aria-label="Close">
+            ×
           </button>
         </div>
 
         {result ? (
           <>
-            <div className="modal-body soa-modal-body" style={{ padding: '24px 32px' }}>
+            <div className="modal-body">
               {result.unparsed ? (
                 <p>
                   The file was read but no recognizable invoice table was found. It's been added to the{' '}
@@ -111,15 +111,15 @@ export function SoaManualUploadModal({ items, onClose }: Props) {
                 </p>
               )}
             </div>
-            <div className="modal-footer soa-modal-footer">
-              <button type="button" className="soa-btn-close" onClick={onClose}>
+            <div className="modal-footer">
+              <button type="button" className="btn btn-primary" onClick={onClose}>
                 Done
               </button>
             </div>
           </>
         ) : (
           <form onSubmit={handleSubmit}>
-            <div className="modal-body soa-modal-body" style={{ padding: '24px 32px' }}>
+            <div className="modal-body">
               <div className="field">
                 <label>Vendor</label>
                 <select value={selectedVendor} onChange={(e) => setSelectedVendor(e.target.value)}>
@@ -169,7 +169,7 @@ export function SoaManualUploadModal({ items, onClose }: Props) {
 
               {error && <p className="form-error" style={{ marginTop: 14 }}>{error}</p>}
             </div>
-            <div className="modal-footer soa-modal-footer">
+            <div className="modal-footer">
               <button type="button" className="btn btn-secondary" onClick={onClose}>
                 Cancel
               </button>

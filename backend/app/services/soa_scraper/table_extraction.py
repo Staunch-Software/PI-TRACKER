@@ -106,8 +106,8 @@ def pdf_tables(data: bytes) -> list[Table]:
         with pdfplumber.open(io.BytesIO(data)) as pdf:
             for page_no, page in enumerate(pdf.pages, start=1):
                 page_text = page.extract_text() or ""
-                for raw_table in page.extract_tables():
-                    rows = [[(_strip(cell)) for cell in row] for row in raw_table]
+                for pt in page.find_tables():
+                    rows = _extract_table_rows(page, pt)
                     rows = [r for r in rows if any(c for c in r)]
                     if rows:
                         tables.append(Table(rows=rows, context_text=page_text, source=f"PDF page {page_no}"))
@@ -118,6 +118,71 @@ def pdf_tables(data: bytes) -> list[Table]:
 
 def _strip(cell) -> str:
     return (cell or "").strip() if isinstance(cell, str) else ("" if cell is None else str(cell).strip())
+
+
+def _extract_table_rows(page, pt) -> list[list[str]]:
+    """pdfplumber's own per-row cell text (pt.extract()) is usually fine, but a real vendor PDF
+    SOA (Sunrich — confirmed live) draws its header row as one solid-colour band with NO internal
+    vertical ruling lines, while every data row below it does have them — pdfplumber's grid
+    detection then reports the header as a single wide cell holding all the column captions
+    concatenated together, with the other 8 cells in that row empty. _detect_header in
+    line_item_extractor.py then only ever sees ONE populated header cell (whichever keyword
+    happens to match first in that giant string) and never finds the required amount/remaining-
+    amount column alongside invoice_number, so the whole document silently fails to extract.
+
+    Fixed generically (not a Sunrich-only patch) by re-deriving that row's per-column text:
+    whichever row in this table has the MOST distinct (non-merged) cells defines the real column
+    x-boundaries (the data rows, which share one consistent grid), then any row with fewer
+    populated cells than that has its own words re-extracted from the page within that row's
+    vertical span and bucketed into those same x-boundaries by each word's horizontal position.
+    """
+    rows_cells = [row.cells for row in pt.rows]
+    raw_rows = [[_strip(cell) for cell in row] for row in pt.extract()]
+    col_count = max((sum(1 for c in cells if c is not None) for cells in rows_cells), default=0)
+    if col_count < 2:
+        return raw_rows
+
+    column_bounds = next(
+        (
+            [(c[0], c[2]) for c in cells]
+            for cells in rows_cells
+            if len(cells) == col_count and all(c is not None for c in cells)
+        ),
+        None,
+    )
+    if not column_bounds:
+        return raw_rows
+
+    rows: list[list[str]] = []
+    for cells, text_row in zip(rows_cells, raw_rows):
+        populated = sum(1 for c in cells if c is not None)
+        if populated < col_count:
+            rebuilt = _rebuild_row_by_column(page, cells, column_bounds)
+            if rebuilt:
+                text_row = rebuilt
+        rows.append(text_row)
+    return rows
+
+
+def _rebuild_row_by_column(page, cells, column_bounds: list[tuple[float, float]]) -> list[str] | None:
+    defined = [c for c in cells if c is not None]
+    if not defined:
+        return None
+    top = min(c[1] for c in defined)
+    bottom = max(c[3] for c in defined)
+    try:
+        words = page.crop((page.bbox[0], top, page.bbox[2], bottom)).extract_words()
+    except Exception:
+        return None
+
+    buckets = ["" for _ in column_bounds]
+    for word in words:
+        center_x = (word["x0"] + word["x1"]) / 2
+        for i, (x0, x1) in enumerate(column_bounds):
+            if x0 - 1 <= center_x <= x1 + 1:
+                buckets[i] = f"{buckets[i]} {word['text']}".strip()
+                break
+    return buckets
 
 
 def extract_all_tables(body_html: str, attachments: list[dict]) -> list[Table]:
