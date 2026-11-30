@@ -40,6 +40,10 @@ from app.schemas.pending_items import (
     PendingItemsFilterOptions,
     PendingOwnerBreakdown,
     PendingStageBreakdown,
+    PendingStageSummaryOwnerGroup,
+    PendingStageSummaryResponse,
+    PendingStageSummaryTotals,
+    PendingStageSummaryVesselRow,
     PendingVesselCount,
     PreviewPendingSummaryEmailResponse,
     SendInvoiceDisputeMailRequest,
@@ -477,7 +481,7 @@ def list_pending_items(
     sort_by: str | None = Query(default=None),
     sort_dir: str = Query(default="desc", pattern="^(asc|desc)$"),
     page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=50, ge=1, le=1000),
+    page_size: int = Query(default=50, ge=1, le=5000),
 ) -> PaginatedResult[PendingItemOut]:
     items = _sorted(
         _filtered(_compute_pending_items(db), search, vessel_name, stage, owner_role, owner_name, ageing_bracket, critical),
@@ -615,31 +619,69 @@ def _evaluate_trend_points(trend_pts: list[int | None]) -> tuple[list[str], int,
     return statuses, diff, status
 
 
-def _compute_5_week_trends(
-    db: Session,
-    live_items: list[PendingItemOut] | None = None,
-) -> tuple[dict[tuple[str, str], list[int | None]], list[str]]:
-    """Calculates weekly pending trends based on persistent snapshots.
-    Week 1 is initialized as the current live pending count baseline.
-    On each subsequent completed Saturday, a new week snapshot is recorded and compared with previous.
-    """
-    if live_items is None:
-        live_items = _compute_pending_items(db)
+_SNAPSHOT_METRIC_ATTRS = {
+    "total": "total_count",
+    "req": "requisition_count",
+    "po": "po_count",
+    "inv": "invoice_count",
+    "crit_req": "critical_req_count",
+    "age90_req": "ageing_90_req_count",
+}
 
-    curr_counts: dict[tuple[str, str], dict[str, int]] = defaultdict(lambda: {"req": 0, "po": 0, "inv": 0, "total": 0})
+
+def _collect_live_vessel_counts(live_items: list[PendingItemOut]) -> dict[tuple[str, str], dict[str, int]]:
+    curr_counts: dict[tuple[str, str], dict[str, int]] = defaultdict(
+        lambda: {"req": 0, "po": 0, "inv": 0, "total": 0, "crit_req": 0, "age90_req": 0}
+    )
     for item in live_items:
         if item.vessel_name and item.owner_role:
             v = item.vessel_name.strip().upper()
             r = item.owner_role.strip().upper()
-            if v in _VESSEL_OWNERS:
+            if v in _VESSEL_OWNERS and r in _OWNER_ROLES:
                 stg = (item.stage or "").strip()
                 if stg == "Requisition":
                     curr_counts[(v, r)]["req"] += 1
+                    if item.critical is True:
+                        curr_counts[(v, r)]["crit_req"] += 1
+                    if (item.ageing_days or 0) > 90:
+                        curr_counts[(v, r)]["age90_req"] += 1
                 elif stg == "Purchase Order":
                     curr_counts[(v, r)]["po"] += 1
                 elif stg == "Invoice":
                     curr_counts[(v, r)]["inv"] += 1
                 curr_counts[(v, r)]["total"] += 1
+    return curr_counts
+
+
+def _aggregate_trend_series(trends: list[list[int | None]]) -> tuple[list[int | None], list[str], int, str]:
+    agg: list[int | None] = []
+    for w_idx in range(5):
+        w_vals = [t[w_idx] for t in trends if len(t) > w_idx]
+        if not w_vals or any(val is None for val in w_vals):
+            agg.append(None)
+        else:
+            agg.append(sum(val for val in w_vals if val is not None))
+    statuses, diff, t_status = _evaluate_trend_points(agg)
+    return agg, statuses, diff, t_status
+
+
+def _compute_5_week_trends(
+    db: Session,
+    live_items: list[PendingItemOut] | None = None,
+    metric: str = "total",
+) -> tuple[dict[tuple[str, str], list[int | None]], list[str]]:
+    """Calculates weekly pending trends based on persistent snapshots.
+    Week 1 is initialized as the current live pending count baseline.
+    On each subsequent completed Saturday, a new week snapshot is recorded and compared with previous.
+    """
+    if metric not in _SNAPSHOT_METRIC_ATTRS:
+        raise ValueError(f"Unsupported snapshot trend metric: {metric}")
+    metric_attr = _SNAPSHOT_METRIC_ATTRS[metric]
+
+    if live_items is None:
+        live_items = _compute_pending_items(db)
+
+    curr_counts = _collect_live_vessel_counts(live_items)
 
     recorded = (
         db.query(PendingWeeklySnapshot.week_index, PendingWeeklySnapshot.snapshot_date)
@@ -665,6 +707,8 @@ def _compute_5_week_trends(
                         po_count=c["po"],
                         invoice_count=c["inv"],
                         total_count=c["total"],
+                        critical_req_count=c["crit_req"],
+                        ageing_90_req_count=c["age90_req"],
                     )
                 )
         db.commit()
@@ -692,6 +736,8 @@ def _compute_5_week_trends(
                             po_count=c["po"],
                             invoice_count=c["inv"],
                             total_count=c["total"],
+                            critical_req_count=c["crit_req"],
+                            ageing_90_req_count=c["age90_req"],
                         )
                     )
             db.commit()
@@ -710,18 +756,32 @@ def _compute_5_week_trends(
         .filter(PendingWeeklySnapshot.week_index.in_(window_weeks))
         .all()
     )
-    snap_map: dict[tuple[str, str], dict[int, int]] = defaultdict(dict)
+
+    # Backfill subtype baseline on the latest snapshot week once after column rollout
+    latest_updated = False
     for s in snaps:
-        snap_map[(s.vessel_name, s.owner_role)][s.week_index] = s.total_count
+        if s.week_index == max_week and (s.critical_req_count is None or s.ageing_90_req_count is None):
+            c = curr_counts[(s.vessel_name, s.owner_role)]
+            if s.critical_req_count is None:
+                s.critical_req_count = c["crit_req"]
+            if s.ageing_90_req_count is None:
+                s.ageing_90_req_count = c["age90_req"]
+            latest_updated = True
+    if latest_updated:
+        db.commit()
+
+    snap_map: dict[tuple[str, str], dict[int, int | None]] = defaultdict(dict)
+    for s in snaps:
+        snap_map[(s.vessel_name, s.owner_role)][s.week_index] = getattr(s, metric_attr, None)
 
     trend_map: dict[tuple[str, str], list[int | None]] = {}
     for vessel, (tsi, ta) in _VESSEL_OWNERS.items():
         for role in ("TSI", "TA"):
-            pts = []
+            pts: list[int | None] = []
             for w in window_weeks:
                 if w in snap_map[(vessel, role)]:
                     if w == max_week:
-                        pts.append(curr_counts[(vessel, role)]["total"])
+                        pts.append(curr_counts[(vessel, role)][metric])
                     else:
                         pts.append(snap_map[(vessel, role)][w])
                 else:
@@ -788,15 +848,9 @@ def _build_dashboard_role_groups(
 
         vessel_rows.sort(key=lambda vr: (-vr.total_count, vr.vessel_name))
 
-        # Owner group weekly trend
-        o_trend = []
-        for w_idx in range(5):
-            w_vals = [vr.weekly_trend[w_idx] for vr in vessel_rows if vr.weekly_trend]
-            if any(val is None for val in w_vals):
-                o_trend.append(None)
-            else:
-                o_trend.append(sum(w_vals))
-        o_statuses, o_diff, o_status = _evaluate_trend_points(o_trend)
+        o_trend, o_statuses, o_diff, o_status = _aggregate_trend_series(
+            [vr.weekly_trend for vr in vessel_rows if vr.weekly_trend]
+        )
 
         owner_groups.append(
             PendingDashboardOwnerGroup(
@@ -819,15 +873,9 @@ def _build_dashboard_role_groups(
 
     owner_groups.sort(key=lambda og: (-og.total_count, og.owner_name))
 
-    # Role totals weekly trend
-    role_trend = []
-    for w_idx in range(5):
-        w_vals = [og.weekly_trend[w_idx] for og in owner_groups if og.weekly_trend]
-        if any(val is None for val in w_vals):
-            role_trend.append(None)
-        else:
-            role_trend.append(sum(w_vals))
-    role_statuses, role_diff, role_status = _evaluate_trend_points(role_trend)
+    role_trend, role_statuses, role_diff, role_status = _aggregate_trend_series(
+        [og.weekly_trend for og in owner_groups if og.weekly_trend]
+    )
 
     role_totals = PendingDashboardTotals(
         requisition_total=tot_req,
@@ -842,6 +890,176 @@ def _build_dashboard_role_groups(
     return owner_groups, role_totals
 
 
+def _build_stage_summary_role_groups(
+    role: str,
+    stage_items: list[PendingItemOut],
+    trend_map: dict[tuple[str, str], list[int | None]],
+) -> tuple[list[PendingStageSummaryOwnerGroup], PendingStageSummaryTotals]:
+    assigned_vessels: dict[str, set[str]] = defaultdict(set)
+    for vessel, (tsi, ta) in _VESSEL_OWNERS.items():
+        v_canon = vessel.strip().upper()
+        assigned_vessels[tsi if role == "TSI" else ta].add(v_canon)
+
+    counts: dict[tuple[str, str, str], int] = Counter()
+    for item in stage_items:
+        if item.owner_role == role and item.owner_name and item.vessel_name:
+            v_canon = item.vessel_name.strip().upper()
+            age = item.ageing_days if item.ageing_days is not None else 0
+            if age > 90:
+                bucket = "90_plus"
+            elif age > 30:
+                bucket = "30_90"
+            else:
+                bucket = "0_30"
+            counts[(item.owner_name, v_canon, bucket)] += 1
+            assigned_vessels[item.owner_name].add(v_canon)
+
+    owner_groups: list[PendingStageSummaryOwnerGroup] = []
+    tot_90 = 0
+    tot_30_90 = 0
+    tot_0_30 = 0
+
+    for owner_name, vessels in sorted(assigned_vessels.items()):
+        vessel_rows: list[PendingStageSummaryVesselRow] = []
+        o_90 = 0
+        o_30_90 = 0
+        o_0_30 = 0
+        for v in sorted(vessels):
+            c_90 = counts[(owner_name, v, "90_plus")]
+            c_30_90 = counts[(owner_name, v, "30_90")]
+            c_0_30 = counts[(owner_name, v, "0_30")]
+            row_tot = c_90 + c_30_90 + c_0_30
+            v_trend = list(trend_map.get((v, role), [row_tot, None, None, None, None]))
+            v_statuses, v_diff, v_status = _evaluate_trend_points(v_trend)
+
+            vessel_rows.append(
+                PendingStageSummaryVesselRow(
+                    vessel_name=v,
+                    above_90_count=c_90,
+                    between_30_90_count=c_30_90,
+                    below_30_count=c_0_30,
+                    total_count=row_tot,
+                    weekly_trend=v_trend,
+                    weekly_trend_statuses=v_statuses,
+                    trend_diff=v_diff,
+                    trend_status=v_status,
+                )
+            )
+            o_90 += c_90
+            o_30_90 += c_30_90
+            o_0_30 += c_0_30
+
+        vessel_rows.sort(key=lambda vr: (-vr.total_count, -vr.above_90_count, vr.vessel_name))
+
+        o_trend, o_statuses, o_diff, o_status = _aggregate_trend_series(
+            [vr.weekly_trend for vr in vessel_rows if vr.weekly_trend]
+        )
+
+        owner_groups.append(
+            PendingStageSummaryOwnerGroup(
+                owner_name=owner_name,
+                owner_role=role,
+                above_90_total=o_90,
+                between_30_90_total=o_30_90,
+                below_30_total=o_0_30,
+                total_count=o_90 + o_30_90 + o_0_30,
+                vessels=vessel_rows,
+                weekly_trend=o_trend,
+                weekly_trend_statuses=o_statuses,
+                trend_diff=o_diff,
+                trend_status=o_status,
+            )
+        )
+        tot_90 += o_90
+        tot_30_90 += o_30_90
+        tot_0_30 += o_0_30
+
+    owner_groups.sort(key=lambda og: (-og.total_count, -og.above_90_total, og.owner_name))
+
+    role_trend, role_statuses, role_diff, role_status = _aggregate_trend_series(
+        [og.weekly_trend for og in owner_groups if og.weekly_trend]
+    )
+
+    role_totals = PendingStageSummaryTotals(
+        above_90_total=tot_90,
+        between_30_90_total=tot_30_90,
+        below_30_total=tot_0_30,
+        grand_total=tot_90 + tot_30_90 + tot_0_30,
+        weekly_trend=role_trend,
+        weekly_trend_statuses=role_statuses,
+        trend_diff=role_diff,
+        trend_status=role_status,
+    )
+    return owner_groups, role_totals
+
+
+@router.get("/stage-summary", response_model=PendingStageSummaryResponse)
+def get_pending_items_stage_summary(
+    db: Session = Depends(get_db),
+    stage: str = Query(default="Requisition"),
+    critical: bool | None = Query(default=None),
+    ageing_90: bool | None = Query(default=None),
+) -> PendingStageSummaryResponse:
+    """Dashboard-style stage overview for TSI/TA Detailed Items tabs:
+    Provides TSI & TA tables broken down by ageing bracket (90+, 30-90, <30, Total)
+    plus the stage-specific 5-week snapshot trend."""
+    stage_clean = stage.strip()
+    if stage_clean not in _STAGES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid stage '{stage}'. Must be one of: {', '.join(_STAGES)}.",
+        )
+
+    all_items = _compute_pending_items(db)
+    stage_items = [i for i in all_items if i.stage == stage_clean]
+
+    sub_filter = "all"
+    if stage_clean == "Requisition":
+        if critical is True:
+            sub_filter = "critical"
+            metric = "crit_req"
+            stage_items = [i for i in stage_items if i.critical is True]
+        elif ageing_90 is True:
+            sub_filter = "ageing_90"
+            metric = "age90_req"
+            stage_items = [i for i in stage_items if (i.ageing_days or 0) > 90]
+        else:
+            metric = "req"
+    elif stage_clean == "Purchase Order":
+        metric = "po"
+    else:
+        metric = "inv"
+
+    trend_map, week_labels = _compute_5_week_trends(db, all_items, metric=metric)
+    tsi_groups, tsi_totals = _build_stage_summary_role_groups("TSI", stage_items, trend_map)
+    ta_groups, ta_totals = _build_stage_summary_role_groups("TA", stage_items, trend_map)
+
+    fleet_trend, fleet_statuses, fleet_diff, fleet_status = _aggregate_trend_series(
+        [tsi_totals.weekly_trend, ta_totals.weekly_trend]
+    )
+    fleet_totals = PendingStageSummaryTotals(
+        above_90_total=tsi_totals.above_90_total + ta_totals.above_90_total,
+        between_30_90_total=tsi_totals.between_30_90_total + ta_totals.between_30_90_total,
+        below_30_total=tsi_totals.below_30_total + ta_totals.below_30_total,
+        grand_total=tsi_totals.grand_total + ta_totals.grand_total,
+        weekly_trend=fleet_trend,
+        weekly_trend_statuses=fleet_statuses,
+        trend_diff=fleet_diff,
+        trend_status=fleet_status,
+    )
+
+    return PendingStageSummaryResponse(
+        stage=stage_clean,
+        sub_filter=sub_filter,
+        tsi_groups=tsi_groups,
+        ta_groups=ta_groups,
+        tsi_totals=tsi_totals,
+        ta_totals=ta_totals,
+        fleet_totals=fleet_totals,
+        week_labels=week_labels,
+    )
+
+
 @router.get("/dashboard-summary", response_model=PendingDashboardSummaryResponse)
 def get_pending_items_dashboard_summary(db: Session = Depends(get_db)) -> PendingDashboardSummaryResponse:
     """Dashboard-level overview for TSI/TA Pending:
@@ -851,15 +1069,9 @@ def get_pending_items_dashboard_summary(db: Session = Depends(get_db)) -> Pendin
     tsi_groups, tsi_totals = _build_dashboard_role_groups("TSI", items, trend_map)
     ta_groups, ta_totals = _build_dashboard_role_groups("TA", items, trend_map)
 
-    fleet_trend = []
-    for w_idx in range(5):
-        t_val = tsi_totals.weekly_trend[w_idx] if tsi_totals.weekly_trend else None
-        ta_val = ta_totals.weekly_trend[w_idx] if ta_totals.weekly_trend else None
-        if t_val is None or ta_val is None:
-            fleet_trend.append(None)
-        else:
-            fleet_trend.append(t_val + ta_val)
-    fleet_statuses, fleet_diff, fleet_status = _evaluate_trend_points(fleet_trend)
+    fleet_trend, fleet_statuses, fleet_diff, fleet_status = _aggregate_trend_series(
+        [tsi_totals.weekly_trend, ta_totals.weekly_trend]
+    )
 
     fleet_totals = PendingDashboardTotals(
         requisition_total=tsi_totals.requisition_total + ta_totals.requisition_total,
@@ -1382,6 +1594,56 @@ def _make_trend_html_circles(
     return "".join(circles)
 
 
+MANDATORY_TO_EMAILS = ["kunalchandra@ozellar.com", "Karunya.pius@ozellar.com"]
+DEFAULT_CC_EMAILS = ["purchase@ozellar.com"]
+
+
+def _format_trend_kpi(totals) -> tuple[str, str, str]:
+    pts = [p for p in (getattr(totals, "weekly_trend", None) or []) if p is not None]
+    if len(pts) < 2:
+        return ("Week 1", "Baseline Snapshot", "#64748B")
+    d_act = getattr(totals, "trend_diff", 0)
+    s_act = getattr(totals, "trend_status", "neutral")
+    if s_act == "increased_red":
+        return (f"+{d_act} &#9650;", "Critical Backlog Increase", "#DC2626")
+    if s_act == "increased_amber":
+        return (f"+{d_act} &#9650;", "Moderate Backlog Increase", "#D97706")
+    if s_act == "reduced_green":
+        return (f"{d_act} &#9660;", "Backlog Reduced (Good)", "#16A34A")
+    return ("0 &#8212;", "Backlog Unchanged", "#64748B")
+
+
+def _resolve_summary_recipients(
+    db: Session,
+    target_role: str,
+    to_emails: list[str] | None = None,
+    cc_emails: list[str] | None = None,
+    test_email: str | None = None,
+) -> tuple[list[str], list[str]]:
+    if test_email and test_email.strip():
+        return ([test_email.strip()], [])
+    if to_emails is not None and len(to_emails) > 0:
+        recipients = sorted({e.strip() for e in to_emails if e and e.strip()})
+        cc_source = cc_emails if cc_emails is not None else []
+        cc_recipients = sorted({e.strip() for e in cc_source if e and e.strip()})
+        return (recipients, cc_recipients)
+
+    if target_role == "TSI":
+        target_users = db.query(User).filter(User.rank == "TSI", User.is_active.is_(True)).all()
+    elif target_role == "TA":
+        target_users = db.query(User).filter(User.rank == "TA", User.is_active.is_(True)).all()
+    else:
+        target_users = db.query(User).filter(User.rank.in_(["TSI", "TA"]), User.is_active.is_(True)).all()
+
+    to_set = {u.email.strip() for u in target_users if u.email and u.email.strip()}
+    for m in MANDATORY_TO_EMAILS:
+        to_set.add(m.strip())
+    recipients = sorted(to_set)
+    cc_source = cc_emails if cc_emails is not None else DEFAULT_CC_EMAILS
+    cc_recipients = sorted({e.strip() for e in cc_source if e and e.strip()})
+    return (recipients, cc_recipients)
+
+
 def _build_dashboard_html_summary(
     tsi_groups: list[PendingDashboardOwnerGroup],
     ta_groups: list[PendingDashboardOwnerGroup],
@@ -1420,35 +1682,27 @@ def _build_dashboard_html_summary(
             (f"{ROLE_DISPLAY_NAMES['TA']} Pending Overview", "TA", ta_groups, ta_totals, "#581C87"),
         ]
 
-    # KPI 5: trend status
-    d_act = active_totals.trend_diff
-    s_act = active_totals.trend_status
-    if s_act == "increased_red":
-        kpi_trend_val = f"+{d_act} &#9650;"
-        kpi_trend_sub = "Critical Backlog Increase"
-        kpi_trend_color = "#DC2626"
-    elif s_act == "increased_amber":
-        kpi_trend_val = f"+{d_act} &#9650;"
-        kpi_trend_sub = "Moderate Backlog Increase"
-        kpi_trend_color = "#D97706"
-    elif s_act == "reduced_green":
-        kpi_trend_val = f"{d_act} &#9660;"
-        kpi_trend_sub = "Backlog Reduced (Good)"
-        kpi_trend_color = "#16A34A"
-    else:
-        kpi_trend_val = "0 &#8212;"
-        kpi_trend_sub = "Backlog Unchanged"
-        kpi_trend_color = "#64748B"
+    kpi_trend_val, kpi_trend_sub, kpi_trend_color = _format_trend_kpi(active_totals)
 
     sections_html = []
     for sec_title, sec_role, groups, totals, hdr_color in sections:
+        sec_role_disp = ROLE_DISPLAY_NAMES.get(sec_role, sec_role)
+        nz_groups = [
+            (g, [v for v in g.vessels if v.total_count > 0])
+            for g in groups
+            if g.total_count > 0
+        ]
+        nz_groups = [(g, vs) for g, vs in nz_groups if vs]
+        if clean_role == "ALL" and not nz_groups:
+            continue
+
         rows_html = []
-        for g in groups:
-            for v_idx, v in enumerate(g.vessels):
+        for g, nz_vessels in nz_groups:
+            for v_idx, v in enumerate(nz_vessels):
                 trend_markup = _make_trend_html_circles(v.weekly_trend, v.weekly_trend_statuses, v.trend_diff, v.trend_status, week_labels)
                 owner_cell = ""
                 if v_idx == 0:
-                    owner_cell = f'<td rowspan="{len(g.vessels)}" style="padding:10px 12px;border:1px solid #E2E8F0;font-weight:700;color:#0F172A;vertical-align:middle;background:#FFFFFF;">{_html_escape(str(g.owner_name), quote=True)}<div style="font-size:11px;color:#64748B;font-weight:normal;">{len(g.vessels)} {"Vessel" if len(g.vessels) == 1 else "Vessels"}</div></td>'
+                    owner_cell = f'<td rowspan="{len(nz_vessels)}" style="padding:10px 12px;border:1px solid #E2E8F0;font-weight:700;color:#0F172A;vertical-align:middle;background:#FFFFFF;">{_html_escape(str(g.owner_name), quote=True)}<div style="font-size:11px;color:#64748B;font-weight:normal;">{len(nz_vessels)} Pending {"Vessel" if len(nz_vessels) == 1 else "Vessels"}</div></td>'
 
                 pr_val = f'<span style="display:inline-block;padding:2px 8px;border-radius:6px;background:#EFF6FF;color:#1E40AF;font-weight:700;font-size:12px;">{v.requisition_count}</span>' if v.requisition_count > 0 else '<span style="color:#CBD5E1;">&mdash;</span>'
                 po_val = f'<span style="display:inline-block;padding:2px 8px;border-radius:6px;background:#FEF3C7;color:#92400E;font-weight:700;font-size:12px;">{v.po_count}</span>' if v.po_count > 0 else '<span style="color:#CBD5E1;">&mdash;</span>'
@@ -1477,7 +1731,7 @@ def _build_dashboard_html_summary(
                 <td colspan="2" style="padding:9px 12px;border:1px solid #CBD5E1;color:#0F172A;vertical-align:middle;">
                     <span style="display:inline-block;padding:1px 6px;border-radius:4px;background:#E2E8F0;color:#334155;font-size:10px;margin-right:6px;letter-spacing:0.5px;">&#8721; SUBTOTAL</span>
                     <strong>{_html_escape(str(g.owner_name), quote=True)}</strong>
-                    <span style="font-size:11px;color:#64748B;font-weight:normal;margin-left:6px;">({len(g.vessels)} vessels)</span>
+                    <span style="font-size:11px;color:#64748B;font-weight:normal;margin-left:6px;">({len(nz_vessels)} {"vessel" if len(nz_vessels) == 1 else "vessels"})</span>
                 </td>
                 <td style="padding:9px 10px;border:1px solid #CBD5E1;text-align:center;vertical-align:middle;">{pr_sub}</td>
                 <td style="padding:9px 10px;border:1px solid #CBD5E1;text-align:center;vertical-align:middle;">{po_sub}</td>
@@ -1486,6 +1740,9 @@ def _build_dashboard_html_summary(
                 <td style="padding:9px 10px;border:1px solid #CBD5E1;text-align:center;vertical-align:middle;">{sub_trend_markup}</td>
             </tr>
             """)
+
+        if not rows_html:
+            rows_html.append(f'<tr><td colspan="7" style="padding:18px;text-align:center;color:#64748B;border:1px solid #E2E8F0;">No pending items found for {_html_escape(sec_role_disp, quote=True)}.</td></tr>')
 
         # Fleet Grand Total Row for this section
         fleet_trend_markup = _make_trend_html_circles(totals.weekly_trend, totals.weekly_trend_statuses, totals.trend_diff, totals.trend_status, week_labels)
@@ -1498,10 +1755,11 @@ def _build_dashboard_html_summary(
             <div style="background:{hdr_color};padding:12px 16px;color:#FFFFFF;font-weight:700;font-size:14px;letter-spacing:0.3px;">
                 {sec_title}
             </div>
-            <table style="width:100%;border-collapse:collapse;font-size:12px;background:#FFFFFF;" cellpadding="0" cellspacing="0">
+            <div style="overflow-x:auto;-webkit-overflow-scrolling:touch;">
+            <table style="width:100%;min-width:680px;border-collapse:collapse;font-size:12px;background:#FFFFFF;" cellpadding="0" cellspacing="0">
                 <thead>
                     <tr style="background:#334155;color:#FFFFFF;font-size:11px;text-transform:uppercase;letter-spacing:0.5px;">
-                        <th style="padding:8px 12px;text-align:left;border:1px solid #475569;">Owner ({sec_role})</th>
+                        <th style="padding:8px 12px;text-align:left;border:1px solid #475569;">Owner ({_html_escape(sec_role_disp, quote=True)})</th>
                         <th style="padding:8px 12px;text-align:left;border:1px solid #475569;">Vessel Name</th>
                         <th style="padding:8px 10px;text-align:center;border:1px solid #475569;width:80px;">Requisitions</th>
                         <th style="padding:8px 10px;text-align:center;border:1px solid #475569;width:80px;">POs</th>
@@ -1516,7 +1774,7 @@ def _build_dashboard_html_summary(
                 <tfoot>
                     <tr style="background:#E2E8F0;border-top:2px solid #0F172A;font-weight:800;">
                         <td colspan="2" style="padding:10px 12px;border:1px solid #CBD5E1;color:{hdr_color};font-size:12px;">
-                            FLEET {sec_role} TOTAL (ALL VESSELS)
+                            FLEET {_html_escape(sec_role_disp.upper(), quote=True)} TOTAL (ALL VESSELS)
                         </td>
                         <td style="padding:10px;border:1px solid #CBD5E1;text-align:center;vertical-align:middle;">{pr_tot}</td>
                         <td style="padding:10px;border:1px solid #CBD5E1;text-align:center;vertical-align:middle;">{po_tot}</td>
@@ -1526,6 +1784,7 @@ def _build_dashboard_html_summary(
                     </tr>
                 </tfoot>
             </table>
+            </div>
         </div>
         """)
 
@@ -1548,7 +1807,8 @@ def _build_dashboard_html_summary(
 
     <div style="padding:24px 28px;">
         <!-- KPI Summary Cards -->
-        <table style="width:100%;border-collapse:separate;border-spacing:8px;margin-bottom:8px;" cellpadding="0" cellspacing="0">
+        <div style="overflow-x:auto;-webkit-overflow-scrolling:touch;">
+        <table style="width:100%;min-width:520px;border-collapse:separate;border-spacing:8px;margin-bottom:8px;" cellpadding="0" cellspacing="0">
             <tr>
                 <td style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:12px 14px;text-align:center;width:20%;">
                     <div style="font-size:10px;font-weight:700;color:#64748B;text-transform:uppercase;letter-spacing:0.5px;">Total Pending</div>
@@ -1573,6 +1833,7 @@ def _build_dashboard_html_summary(
                 </td>
             </tr>
         </table>
+        </div>
 
         <!-- Role Sections Tables -->
         {''.join(sections_html)}
@@ -1714,18 +1975,7 @@ def preview_pending_items_dashboard_summary_email(
         attachment_filenames=attachment_filenames,
     )
 
-    if target_role == "TSI":
-        target_users = db.query(User).filter(User.rank == "TSI", User.is_active.is_(True)).all()
-    elif target_role == "TA":
-        target_users = db.query(User).filter(User.rank == "TA", User.is_active.is_(True)).all()
-    else:
-        target_users = db.query(User).filter(User.rank.in_(["TSI", "TA"]), User.is_active.is_(True)).all()
-
-    to_emails_set = {u.email.strip() for u in target_users if u.email and u.email.strip()}
-    for m in MANDATORY_TO_EMAILS:
-        to_emails_set.add(m.strip())
-    default_to_emails = sorted(to_emails_set)
-    default_cc_emails = list(DEFAULT_CC_EMAILS)
+    default_to_emails, default_cc_emails = _resolve_summary_recipients(db, target_role)
 
     date_str = datetime.now().strftime("%d %b %Y")
     if target_role == "TSI":
@@ -1839,26 +2089,13 @@ def send_pending_items_dashboard_summary_email(
         attachment_filenames=attachment_filenames,
     )
 
-    if payload.test_email and payload.test_email.strip():
-        recipients = [payload.test_email.strip()]
-        cc_recipients = []
-    elif payload.to_emails is not None and len(payload.to_emails) > 0:
-        recipients = sorted({e.strip() for e in payload.to_emails if e and e.strip()})
-        cc_source = payload.cc_emails if payload.cc_emails is not None else []
-        cc_recipients = sorted({e.strip() for e in cc_source if e and e.strip()})
-    else:
-        if target_role == "TSI":
-            target_users = db.query(User).filter(User.rank == "TSI", User.is_active.is_(True)).all()
-        elif target_role == "TA":
-            target_users = db.query(User).filter(User.rank == "TA", User.is_active.is_(True)).all()
-        else:
-            target_users = db.query(User).filter(User.rank.in_(["TSI", "TA"]), User.is_active.is_(True)).all()
-        to_set = {u.email.strip() for u in target_users if u.email and u.email.strip()}
-        for m in MANDATORY_TO_EMAILS:
-            to_set.add(m.strip())
-        recipients = sorted(to_set)
-        cc_source = payload.cc_emails if payload.cc_emails is not None else DEFAULT_CC_EMAILS
-        cc_recipients = sorted({e.strip() for e in cc_source if e and e.strip()})
+    recipients, cc_recipients = _resolve_summary_recipients(
+        db,
+        target_role,
+        to_emails=payload.to_emails,
+        cc_emails=payload.cc_emails,
+        test_email=payload.test_email,
+    )
 
     if not recipients:
         raise HTTPException(
@@ -1917,20 +2154,7 @@ def record_dashboard_weekly_snapshot(
     """Manually records a snapshot for the current live backlog, advancing the snapshot week.
     Useful for testing or scheduled cron job triggers."""
     items = _compute_pending_items(db)
-    curr_counts: dict[tuple[str, str], dict[str, int]] = defaultdict(lambda: {"req": 0, "po": 0, "inv": 0, "total": 0})
-    for item in items:
-        if item.vessel_name and item.owner_role:
-            v = item.vessel_name.strip().upper()
-            r = item.owner_role.strip().upper()
-            if v in _VESSEL_OWNERS:
-                stg = (item.stage or "").strip()
-                if stg == "Requisition":
-                    curr_counts[(v, r)]["req"] += 1
-                elif stg == "Purchase Order":
-                    curr_counts[(v, r)]["po"] += 1
-                elif stg == "Invoice":
-                    curr_counts[(v, r)]["inv"] += 1
-                curr_counts[(v, r)]["total"] += 1
+    curr_counts = _collect_live_vessel_counts(items)
 
     recorded = (
         db.query(PendingWeeklySnapshot.week_index, PendingWeeklySnapshot.snapshot_date)
@@ -1957,6 +2181,8 @@ def record_dashboard_weekly_snapshot(
                     po_count=c["po"],
                     invoice_count=c["inv"],
                     total_count=c["total"],
+                    critical_req_count=c["crit_req"],
+                    ageing_90_req_count=c["age90_req"],
                 )
             )
     db.commit()
@@ -4016,346 +4242,277 @@ def export_pending_items(
 
 
 def _build_pending_items_html_summary(
-    items: list[PendingItemOut],
+    tsi_groups: list[PendingStageSummaryOwnerGroup],
+    ta_groups: list[PendingStageSummaryOwnerGroup],
+    tsi_totals: PendingStageSummaryTotals,
+    ta_totals: PendingStageSummaryTotals,
+    fleet_totals: PendingStageSummaryTotals,
+    week_labels: list[str],
     role_label: str = "ALL",
     filename: str = "report.xlsx",
     stage_label: str | None = None,
+    sub_filter: str = "all",
 ) -> str:
-    single_role = role_label.upper() if role_label.upper() in ("TSI", "TA") else None
-    role_norm = single_role or "ALL"
+    date_str = datetime.now().strftime("%d %b %Y")
+    clean_role = (role_label or "ALL").strip().upper()
+    clean_sub = (sub_filter or "all").strip().lower()
+    wk_start = week_labels[0] if week_labels else "W1"
+    wk_end = week_labels[-1] if week_labels else "W5"
 
-    active_vessels = list(_VESSEL_OWNERS.keys())
-
-    def _bucket(days: int | None) -> str:
-        if days is None:
-            return "0_30"
-        if days <= 30:
-            return "0_30"
-        elif days <= 90:
-            return "30_90"
-        return "90_plus"
-
-    if single_role:
-        scoped_items = [i for i in items if (i.owner_role or "").upper() == single_role]
+    stage_upper = (stage_label or "").strip().upper()
+    if stage_upper == "REQUISITION":
+        if clean_sub == "critical":
+            stage_heading = "Critical Requisitions"
+        elif clean_sub == "ageing_90":
+            stage_heading = "90+ Days Overdue Requisitions"
+        else:
+            stage_heading = "Requisitions"
+    elif stage_upper == "PURCHASE ORDER":
+        stage_heading = "Purchase Orders"
+    elif stage_upper == "INVOICE":
+        stage_heading = "Invoices"
+    elif stage_label:
+        stage_heading = stage_label.strip()
     else:
-        scoped_items = items
+        stage_heading = "Fleet Pending Items"
 
-    if stage_label:
-        scoped_items = [i for i in scoped_items if (i.stage or "").upper() == stage_label.upper()]
+    tsi_disp = ROLE_DISPLAY_NAMES["TSI"]
+    ta_disp = ROLE_DISPLAY_NAMES["TA"]
 
-    tot_items = len(scoped_items)
-    tot_0_30 = len([i for i in scoped_items if _bucket(i.ageing_days) == "0_30"])
-    tot_30_90 = len([i for i in scoped_items if _bucket(i.ageing_days) == "30_90"])
-    tot_90_plus = len([i for i in scoped_items if _bucket(i.ageing_days) == "90_plus"])
+    if clean_role == "TSI":
+        active_totals = tsi_totals
+        banner_title = f"{tsi_disp} {stage_heading} & 5-Week Trend Summary"
+        banner_bg = "linear-gradient(135deg, #1E3A8A 0%, #0F172A 100%)"
+        accent_color = "#1E3A8A"
+        sections = [(f"{tsi_disp} — {stage_heading}", "TSI", tsi_groups, tsi_totals, "#1E3A8A")]
+    elif clean_role == "TA":
+        active_totals = ta_totals
+        banner_title = f"{ta_disp} {stage_heading} & 5-Week Trend Summary"
+        banner_bg = "linear-gradient(135deg, #581C87 0%, #0F172A 100%)"
+        accent_color = "#581C87"
+        sections = [(f"{ta_disp} — {stage_heading}", "TA", ta_groups, ta_totals, "#581C87")]
+    else:
+        active_totals = fleet_totals
+        banner_title = f"{stage_heading} — {tsi_disp} & {ta_disp} Pending & 5-Week Trend Summary"
+        banner_bg = "linear-gradient(135deg, #0F2942 0%, #0F172A 100%)"
+        accent_color = "#0F4C81"
+        sections = [
+            (f"{tsi_disp} — {stage_heading}", "TSI", tsi_groups, tsi_totals, "#1E3A8A"),
+            (f"{ta_disp} — {stage_heading}", "TA", ta_groups, ta_totals, "#581C87"),
+        ]
 
-    theme_bg = "#1E3A8A" if role_norm == "TSI" else ("#581C87" if role_norm == "TA" else "#0F2942")
-    role_title = f"{ROLE_DISPLAY_NAMES.get(role_norm, role_norm).upper()} PENDING ITEMS — VESSEL AGEING MATRIX"
-    if stage_label:
-        role_title += f" ({_html_escape(str(stage_label.upper()), quote=True)})"
+    kpi_trend_val, kpi_trend_sub, kpi_trend_color = _format_trend_kpi(active_totals)
 
-    now_str = datetime.now().strftime("%d %b %Y, %I:%M %p")
+    def _age_badge(val: int, bg: str, fg: str, bold: bool = False) -> str:
+        if val <= 0:
+            return '<span style="color:#CBD5E1;">&mdash;</span>'
+        fw = "800" if bold else "700"
+        return f'<span style="display:inline-block;padding:2px 8px;border-radius:6px;background:{bg};color:{fg};font-weight:{fw};font-size:12px;">{val}</span>'
 
-    vessel_counts: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
-    for item in items:
-        if stage_label and (item.stage or "").upper() != stage_label.upper():
+    sections_html = []
+    visible_vessel_count = 0
+    for sec_title, sec_role, groups, totals, hdr_color in sections:
+        sec_role_disp = ROLE_DISPLAY_NAMES.get(sec_role, sec_role)
+        nz_groups = [
+            (g, [v for v in g.vessels if v.total_count > 0])
+            for g in groups
+            if g.total_count > 0
+        ]
+        nz_groups = [(g, vs) for g, vs in nz_groups if vs]
+        if clean_role == "ALL" and not nz_groups:
             continue
-        v = (item.vessel_name or "").strip().upper()
-        b = _bucket(item.ageing_days)
-        r = (item.owner_role or "").strip().upper()
-        if r in ("TSI", "TA"):
-            vessel_counts[v][f"{b}_{r.lower()}"] += 1
-            vessel_counts[v][f"{b}_tot"] += 1
-            vessel_counts[v][f"tot_{r.lower()}"] += 1
-            vessel_counts[v]["tot_all"] += 1
 
-    html = f"""
-    <!DOCTYPE html>
-    <html>
-    <head><meta charset="utf-8"></head>
-    <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1E293B; margin: 0; padding: 20px; background-color: #F8FAFC;">
-      <div style="max-width: 960px; margin: 0 auto; background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 8px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);">
-        <div style="background-color: {theme_bg}; color: #FFFFFF; padding: 24px; text-align: center;">
-          <h1 style="margin: 0 0 6px 0; font-size: 20px; font-weight: 700; letter-spacing: 0.5px;">{role_title}</h1>
-          <div style="font-size: 13px; opacity: 0.9;">PI Follow-up Tracker &bull; Generated on {now_str} &bull; Active Fleet: {len(active_vessels)} Vessels</div>
-        </div>
+        visible_vessel_count += sum(len(vs) for _, vs in nz_groups)
+        rows_html = []
+        for g, nz_vessels in nz_groups:
+            for v_idx, v in enumerate(nz_vessels):
+                trend_markup = _make_trend_html_circles(
+                    v.weekly_trend, v.weekly_trend_statuses, v.trend_diff, v.trend_status, week_labels
+                )
+                owner_cell = ""
+                if v_idx == 0:
+                    owner_cell = (
+                        f'<td rowspan="{len(nz_vessels)}" style="padding:10px 12px;border:1px solid #E2E8F0;font-weight:700;color:#0F172A;vertical-align:middle;background:#FFFFFF;">'
+                        f'{_html_escape(str(g.owner_name), quote=True)}'
+                        f'<div style="font-size:11px;color:#64748B;font-weight:normal;">{len(nz_vessels)} Pending {"Vessel" if len(nz_vessels) == 1 else "Vessels"}</div>'
+                        f'</td>'
+                    )
 
-        <div style="padding: 16px; background-color: #F1F5F9; border-bottom: 1px solid #CBD5E1;">
-          <table style="width: 100%; border-collapse: separate; border-spacing: 10px; text-align: center;">
-            <tr>
-              <td style="background: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 6px; padding: 12px;">
-                <div style="font-size: 11px; font-weight: 700; color: #64748B; text-transform: uppercase;">TOTAL PENDING</div>
-                <div style="font-size: 24px; font-weight: 800; color: {theme_bg}; margin-top: 4px;">{tot_items}</div>
-              </td>
-              <td style="background: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 6px; padding: 12px;">
-                <div style="font-size: 11px; font-weight: 700; color: #64748B; text-transform: uppercase;">90+ DAYS (CRITICAL)</div>
-                <div style="font-size: 24px; font-weight: 800; color: #BE123C; margin-top: 4px;">{tot_90_plus}</div>
-              </td>
-              <td style="background: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 6px; padding: 12px;">
-                <div style="font-size: 11px; font-weight: 700; color: #64748B; text-transform: uppercase;">30 TO 90 DAYS (ATTENTION)</div>
-                <div style="font-size: 24px; font-weight: 800; color: #D97706; margin-top: 4px;">{tot_30_90}</div>
-              </td>
-              <td style="background: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 6px; padding: 12px;">
-                <div style="font-size: 11px; font-weight: 700; color: #64748B; text-transform: uppercase;">BELOW 30 DAYS (NORMAL)</div>
-                <div style="font-size: 24px; font-weight: 800; color: #2563EB; margin-top: 4px;">{tot_0_30}</div>
-              </td>
+                b90 = _age_badge(v.above_90_count, "#FEE2E2", "#B91C1C")
+                b3090 = _age_badge(v.between_30_90_count, "#FEF3C7", "#92400E")
+                b030 = _age_badge(v.below_30_count, "#EFF6FF", "#1E40AF")
+                tot_val = f'<strong style="color:{hdr_color};font-size:13px;">{v.total_count}</strong>'
+
+                rows_html.append(f"""
+                <tr style="background:#FFFFFF;">
+                    {owner_cell}
+                    <td style="padding:8px 12px;border:1px solid #E2E8F0;font-weight:600;color:#1E293B;vertical-align:middle;">{_html_escape(str(v.vessel_name), quote=True)}</td>
+                    <td style="padding:8px 10px;border:1px solid #E2E8F0;text-align:center;vertical-align:middle;">{b90}</td>
+                    <td style="padding:8px 10px;border:1px solid #E2E8F0;text-align:center;vertical-align:middle;">{b3090}</td>
+                    <td style="padding:8px 10px;border:1px solid #E2E8F0;text-align:center;vertical-align:middle;">{b030}</td>
+                    <td style="padding:8px 10px;border:1px solid #E2E8F0;text-align:center;vertical-align:middle;">{tot_val}</td>
+                    <td style="padding:8px 10px;border:1px solid #E2E8F0;text-align:center;vertical-align:middle;">{trend_markup}</td>
+                </tr>
+                """)
+
+            sub_trend_markup = _make_trend_html_circles(
+                g.weekly_trend, g.weekly_trend_statuses, g.trend_diff, g.trend_status, week_labels
+            )
+            sub_90 = _age_badge(g.above_90_total, "#FEE2E2", "#B91C1C", bold=True)
+            sub_3090 = _age_badge(g.between_30_90_total, "#FEF3C7", "#92400E", bold=True)
+            sub_030 = _age_badge(g.below_30_total, "#EFF6FF", "#1E40AF", bold=True)
+            rows_html.append(f"""
+            <tr style="background:#F1F5F9;border-top:1px solid #CBD5E1;font-weight:700;">
+                <td colspan="2" style="padding:9px 12px;border:1px solid #CBD5E1;color:#0F172A;vertical-align:middle;">
+                    <span style="display:inline-block;padding:1px 6px;border-radius:4px;background:#E2E8F0;color:#334155;font-size:10px;margin-right:6px;letter-spacing:0.5px;">&#8721; SUBTOTAL</span>
+                    <strong>{_html_escape(str(g.owner_name), quote=True)}</strong>
+                    <span style="font-size:11px;color:#64748B;font-weight:normal;margin-left:6px;">({len(nz_vessels)} {"vessel" if len(nz_vessels) == 1 else "vessels"})</span>
+                </td>
+                <td style="padding:9px 10px;border:1px solid #CBD5E1;text-align:center;vertical-align:middle;">{sub_90}</td>
+                <td style="padding:9px 10px;border:1px solid #CBD5E1;text-align:center;vertical-align:middle;">{sub_3090}</td>
+                <td style="padding:9px 10px;border:1px solid #CBD5E1;text-align:center;vertical-align:middle;">{sub_030}</td>
+                <td style="padding:9px 10px;border:1px solid #CBD5E1;text-align:center;vertical-align:middle;color:{hdr_color};font-size:13px;font-weight:800;">{g.total_count}</td>
+                <td style="padding:9px 10px;border:1px solid #CBD5E1;text-align:center;vertical-align:middle;">{sub_trend_markup}</td>
             </tr>
-          </table>
+            """)
+
+        if not rows_html:
+            rows_html.append(
+                f'<tr><td colspan="7" style="padding:18px;text-align:center;color:#64748B;border:1px solid #E2E8F0;">No pending {_html_escape(stage_heading.lower(), quote=True)} found for {_html_escape(sec_role_disp, quote=True)}.</td></tr>'
+            )
+
+        fleet_trend_markup = _make_trend_html_circles(
+            totals.weekly_trend, totals.weekly_trend_statuses, totals.trend_diff, totals.trend_status, week_labels
+        )
+        tot_90 = _age_badge(totals.above_90_total, "#FEE2E2", "#B91C1C", bold=True)
+        tot_3090 = _age_badge(totals.between_30_90_total, "#FEF3C7", "#92400E", bold=True)
+        tot_030 = _age_badge(totals.below_30_total, "#EFF6FF", "#1E40AF", bold=True)
+
+        sections_html.append(f"""
+        <div style="margin-top:24px;border-radius:8px;overflow:hidden;border:1px solid #CBD5E1;box-shadow:0 1px 3px rgba(15,23,42,0.06);">
+            <div style="background:{hdr_color};padding:12px 16px;color:#FFFFFF;font-weight:700;font-size:14px;letter-spacing:0.3px;">
+                {_html_escape(sec_title, quote=True)}
+            </div>
+            <div style="overflow-x:auto;-webkit-overflow-scrolling:touch;">
+            <table style="width:100%;min-width:680px;border-collapse:collapse;font-size:12px;background:#FFFFFF;" cellpadding="0" cellspacing="0">
+                <thead>
+                    <tr style="background:#334155;color:#FFFFFF;font-size:11px;text-transform:uppercase;letter-spacing:0.5px;">
+                        <th style="padding:8px 12px;text-align:left;border:1px solid #475569;">Owner ({_html_escape(sec_role_disp, quote=True)})</th>
+                        <th style="padding:8px 12px;text-align:left;border:1px solid #475569;">Vessel Name</th>
+                        <th style="padding:8px 10px;text-align:center;border:1px solid #475569;width:80px;">90+ Days</th>
+                        <th style="padding:8px 10px;text-align:center;border:1px solid #475569;width:85px;">30&ndash;90 Days</th>
+                        <th style="padding:8px 10px;text-align:center;border:1px solid #475569;width:80px;">&lt; 30 Days</th>
+                        <th style="padding:8px 10px;text-align:center;border:1px solid #475569;width:75px;">Total</th>
+                        <th style="padding:8px 10px;text-align:center;border:1px solid #475569;width:220px;">5-Wk Trend ({_html_escape(str(wk_start), quote=True)} &rarr; {_html_escape(str(wk_end), quote=True)})</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {''.join(rows_html)}
+                </tbody>
+                <tfoot>
+                    <tr style="background:#E2E8F0;border-top:2px solid #0F172A;font-weight:800;">
+                        <td colspan="2" style="padding:10px 12px;border:1px solid #CBD5E1;color:{hdr_color};font-size:12px;">
+                            FLEET {_html_escape(sec_role_disp.upper(), quote=True)} TOTAL
+                        </td>
+                        <td style="padding:10px;border:1px solid #CBD5E1;text-align:center;vertical-align:middle;">{tot_90}</td>
+                        <td style="padding:10px;border:1px solid #CBD5E1;text-align:center;vertical-align:middle;">{tot_3090}</td>
+                        <td style="padding:10px;border:1px solid #CBD5E1;text-align:center;vertical-align:middle;">{tot_030}</td>
+                        <td style="padding:10px;border:1px solid #CBD5E1;text-align:center;vertical-align:middle;color:{hdr_color};font-size:14px;font-weight:900;">{totals.grand_total}</td>
+                        <td style="padding:10px;border:1px solid #CBD5E1;text-align:center;vertical-align:middle;">{fleet_trend_markup}</td>
+                    </tr>
+                </tfoot>
+            </table>
+            </div>
         </div>
+        """)
 
-        <div style="padding: 20px;">
-          <h2 style="font-size: 14px; font-weight: 700; margin: 0 0 12px 0; color: #0F172A; text-transform: uppercase; letter-spacing: 0.5px;">
-            Vessel Ageing Breakdown
-          </h2>
-          <table style="width: 100%; border-collapse: collapse; font-size: 12px; border: 1px solid #CBD5E1;">
-    """
-
-    fleet_sums = defaultdict(int)
-
-    if role_norm == "TSI":
-        html += f"""
-            <thead>
-              <tr style="background-color: #1E293B; color: #FFFFFF; font-size: 11px; text-transform: uppercase;">
-                <th style="padding: 10px 12px; text-align: left; border: 1px solid #CBD5E1;">Vessel Name</th>
-                <th style="padding: 10px 12px; text-align: center; border: 1px solid #CBD5E1;">{ROLE_DISPLAY_NAMES['TSI']} In-Charge</th>
-                <th style="padding: 10px 12px; text-align: center; background-color: #BE123C; border: 1px solid #CBD5E1;">90+ Days</th>
-                <th style="padding: 10px 12px; text-align: center; background-color: #B45309; border: 1px solid #CBD5E1;">30 to 90 Days</th>
-                <th style="padding: 10px 12px; text-align: center; background-color: #1E40AF; border: 1px solid #CBD5E1;">Below 30 Days</th>
-                <th style="padding: 10px 12px; text-align: center; background-color: #1E3A8A; border: 1px solid #CBD5E1;">{ROLE_DISPLAY_NAMES['TSI']} Total</th>
-              </tr>
-            </thead>
-            <tbody>
-        """
-        for idx, v_name in enumerate(active_vessels):
-            tsi_inc, _ = _VESSEL_OWNERS.get(v_name, ("—", "—"))
-            vc = vessel_counts[v_name]
-            c_0_30 = vc["0_30_tsi"]
-            c_30_90 = vc["30_90_tsi"]
-            c_90 = vc["90_plus_tsi"]
-            c_tot = vc["tot_tsi"]
-
-            fleet_sums["0_30"] += c_0_30
-            fleet_sums["30_90"] += c_30_90
-            fleet_sums["90"] += c_90
-            fleet_sums["tot"] += c_tot
-
-            row_bg = "#FFFFFF" if idx % 2 == 0 else "#F8FAFC"
-            html += f"""
-              <tr style="background-color: {row_bg};">
-                <td style="padding: 8px 12px; font-weight: 700; color: #0F172A; border: 1px solid #E2E8F0;">{v_name}</td>
-                <td style="padding: 8px 12px; text-align: center; font-weight: 600; color: #1E40AF; border: 1px solid #E2E8F0;">{tsi_inc}</td>
-                <td style="padding: 8px 12px; text-align: center; color: #E11D48; font-weight: 600; border: 1px solid #E2E8F0;">{c_90 or "—"}</td>
-                <td style="padding: 8px 12px; text-align: center; color: #D97706; font-weight: 600; border: 1px solid #E2E8F0;">{c_30_90 or "—"}</td>
-                <td style="padding: 8px 12px; text-align: center; color: #2563EB; font-weight: 600; border: 1px solid #E2E8F0;">{c_0_30 or "—"}</td>
-                <td style="padding: 8px 12px; text-align: center; font-weight: 700; color: #1E3A8A; border: 1px solid #E2E8F0;">{c_tot or "—"}</td>
-              </tr>
-            """
-        html += f"""
-            </tbody>
-            <tfoot>
-              <tr style="background-color: #E2E8F0; font-weight: 700; color: #0F172A;">
-                <td style="padding: 10px 12px; border: 1px solid #CBD5E1;">{ROLE_DISPLAY_NAMES['TSI'].upper()} FLEET TOTAL</td>
-                <td style="padding: 10px 12px; text-align: center; border: 1px solid #CBD5E1;">All {ROLE_DISPLAY_NAMES['TSI']}</td>
-                <td style="padding: 10px 12px; text-align: center; color: #BE123C; border: 1px solid #CBD5E1;">{fleet_sums['90']}</td>
-                <td style="padding: 10px 12px; text-align: center; color: #B45309; border: 1px solid #CBD5E1;">{fleet_sums['30_90']}</td>
-                <td style="padding: 10px 12px; text-align: center; color: #1E40AF; border: 1px solid #CBD5E1;">{fleet_sums['0_30']}</td>
-                <td style="padding: 10px 12px; text-align: center; color: #1E3A8A; font-size: 13px; border: 1px solid #CBD5E1;">{fleet_sums['tot']}</td>
-              </tr>
-            </tfoot>
-        """
-
-    elif role_norm == "TA":
-        html += f"""
-            <thead>
-              <tr style="background-color: #1E293B; color: #FFFFFF; font-size: 11px; text-transform: uppercase;">
-                <th style="padding: 10px 12px; text-align: left; border: 1px solid #CBD5E1;">Vessel Name</th>
-                <th style="padding: 10px 12px; text-align: center; border: 1px solid #CBD5E1;">{ROLE_DISPLAY_NAMES['TA']} In-Charge</th>
-                <th style="padding: 10px 12px; text-align: center; background-color: #BE123C; border: 1px solid #CBD5E1;">90+ Days</th>
-                <th style="padding: 10px 12px; text-align: center; background-color: #B45309; border: 1px solid #CBD5E1;">30 to 90 Days</th>
-                <th style="padding: 10px 12px; text-align: center; background-color: #6D28D9; border: 1px solid #CBD5E1;">Below 30 Days</th>
-                <th style="padding: 10px 12px; text-align: center; background-color: #581C87; border: 1px solid #CBD5E1;">{ROLE_DISPLAY_NAMES['TA']} Total</th>
-              </tr>
-            </thead>
-            <tbody>
-        """
-        for idx, v_name in enumerate(active_vessels):
-            _, ta_inc = _VESSEL_OWNERS.get(v_name, ("—", "—"))
-            vc = vessel_counts[v_name]
-            c_0_30 = vc["0_30_ta"]
-            c_30_90 = vc["30_90_ta"]
-            c_90 = vc["90_plus_ta"]
-            c_tot = vc["tot_ta"]
-
-            fleet_sums["0_30"] += c_0_30
-            fleet_sums["30_90"] += c_30_90
-            fleet_sums["90"] += c_90
-            fleet_sums["tot"] += c_tot
-
-            row_bg = "#FFFFFF" if idx % 2 == 0 else "#F8FAFC"
-            html += f"""
-              <tr style="background-color: {row_bg};">
-                <td style="padding: 8px 12px; font-weight: 700; color: #0F172A; border: 1px solid #E2E8F0;">{v_name}</td>
-                <td style="padding: 8px 12px; text-align: center; font-weight: 600; color: #6D28D9; border: 1px solid #E2E8F0;">{ta_inc}</td>
-                <td style="padding: 8px 12px; text-align: center; color: #E11D48; font-weight: 600; border: 1px solid #E2E8F0;">{c_90 or "—"}</td>
-                <td style="padding: 8px 12px; text-align: center; color: #D97706; font-weight: 600; border: 1px solid #E2E8F0;">{c_30_90 or "—"}</td>
-                <td style="padding: 8px 12px; text-align: center; color: #6D28D9; font-weight: 600; border: 1px solid #E2E8F0;">{c_0_30 or "—"}</td>
-                <td style="padding: 8px 12px; text-align: center; font-weight: 700; color: #581C87; border: 1px solid #E2E8F0;">{c_tot or "—"}</td>
-              </tr>
-            """
-        html += f"""
-            </tbody>
-            <tfoot>
-              <tr style="background-color: #E2E8F0; font-weight: 700; color: #0F172A;">
-                <td style="padding: 10px 12px; border: 1px solid #CBD5E1;">{ROLE_DISPLAY_NAMES['TA'].upper()} FLEET TOTAL</td>
-                <td style="padding: 10px 12px; text-align: center; border: 1px solid #CBD5E1;">All {ROLE_DISPLAY_NAMES['TA']}</td>
-                <td style="padding: 10px 12px; text-align: center; color: #BE123C; border: 1px solid #CBD5E1;">{fleet_sums['90']}</td>
-                <td style="padding: 10px 12px; text-align: center; color: #B45309; border: 1px solid #CBD5E1;">{fleet_sums['30_90']}</td>
-                <td style="padding: 10px 12px; text-align: center; color: #6D28D9; border: 1px solid #CBD5E1;">{fleet_sums['0_30']}</td>
-                <td style="padding: 10px 12px; text-align: center; color: #581C87; font-size: 13px; border: 1px solid #CBD5E1;">{fleet_sums['tot']}</td>
-              </tr>
-            </tfoot>
-        """
-
-    else:  # ALL
-        html += f"""
-            <thead>
-              <tr style="background-color: #1E293B; color: #FFFFFF; font-size: 10.5px; text-transform: uppercase;">
-                <th rowspan="2" style="padding: 8px 10px; text-align: left; border: 1px solid #CBD5E1;">Vessel Name</th>
-                <th rowspan="2" style="padding: 8px 10px; text-align: center; border: 1px solid #CBD5E1;">{ROLE_DISPLAY_NAMES['TSI']} In-Charge</th>
-                <th rowspan="2" style="padding: 8px 10px; text-align: center; border: 1px solid #CBD5E1;">{ROLE_DISPLAY_NAMES['TA']} In-Charge</th>
-                <th colspan="3" style="padding: 6px 8px; text-align: center; background-color: #BE123C; border: 1px solid #CBD5E1;">90+ Days</th>
-                <th colspan="3" style="padding: 6px 8px; text-align: center; background-color: #B45309; border: 1px solid #CBD5E1;">30 to 90 Days</th>
-                <th colspan="3" style="padding: 6px 8px; text-align: center; background-color: #1E40AF; border: 1px solid #CBD5E1;">Below 30 Days</th>
-                <th colspan="3" style="padding: 6px 8px; text-align: center; background-color: #0F2942; border: 1px solid #CBD5E1;">Total Pending</th>
-              </tr>
-              <tr style="background-color: #334155; color: #FFFFFF; font-size: 9.5px; text-transform: uppercase;">
-                <th style="padding: 5px; text-align: center; border: 1px solid #CBD5E1;">{ROLE_DISPLAY_NAMES['TSI']}</th>
-                <th style="padding: 5px; text-align: center; border: 1px solid #CBD5E1;">{ROLE_DISPLAY_NAMES['TA']}</th>
-                <th style="padding: 5px; text-align: center; border: 1px solid #CBD5E1;">Tot</th>
-                <th style="padding: 5px; text-align: center; border: 1px solid #CBD5E1;">{ROLE_DISPLAY_NAMES['TSI']}</th>
-                <th style="padding: 5px; text-align: center; border: 1px solid #CBD5E1;">{ROLE_DISPLAY_NAMES['TA']}</th>
-                <th style="padding: 5px; text-align: center; border: 1px solid #CBD5E1;">Tot</th>
-                <th style="padding: 5px; text-align: center; border: 1px solid #CBD5E1;">{ROLE_DISPLAY_NAMES['TSI']}</th>
-                <th style="padding: 5px; text-align: center; border: 1px solid #CBD5E1;">{ROLE_DISPLAY_NAMES['TA']}</th>
-                <th style="padding: 5px; text-align: center; border: 1px solid #CBD5E1;">Tot</th>
-                <th style="padding: 5px; text-align: center; border: 1px solid #CBD5E1;">{ROLE_DISPLAY_NAMES['TSI']}</th>
-                <th style="padding: 5px; text-align: center; border: 1px solid #CBD5E1;">{ROLE_DISPLAY_NAMES['TA']}</th>
-                <th style="padding: 5px; text-align: center; border: 1px solid #CBD5E1;">Fleet</th>
-              </tr>
-            </thead>
-            <tbody>
-        """
-        for idx, v_name in enumerate(active_vessels):
-            tsi_inc, ta_inc = _VESSEL_OWNERS.get(v_name, ("—", "—"))
-            vc = vessel_counts[v_name]
-
-            c_0_30_tsi = vc["0_30_tsi"]
-            c_0_30_ta = vc["0_30_ta"]
-            c_0_30_tot = vc["0_30_tot"]
-
-            c_30_90_tsi = vc["30_90_tsi"]
-            c_30_90_ta = vc["30_90_ta"]
-            c_30_90_tot = vc["30_90_tot"]
-
-            c_90_tsi = vc["90_plus_tsi"]
-            c_90_ta = vc["90_plus_ta"]
-            c_90_tot = vc["90_plus_tot"]
-
-            c_tot_tsi = vc["tot_tsi"]
-            c_tot_ta = vc["tot_ta"]
-            c_tot_all = vc["tot_all"]
-
-            fleet_sums["0_30_tsi"] += c_0_30_tsi
-            fleet_sums["0_30_ta"] += c_0_30_ta
-            fleet_sums["0_30_tot"] += c_0_30_tot
-
-            fleet_sums["30_90_tsi"] += c_30_90_tsi
-            fleet_sums["30_90_ta"] += c_30_90_ta
-            fleet_sums["30_90_tot"] += c_30_90_tot
-
-            fleet_sums["90_tsi"] += c_90_tsi
-            fleet_sums["90_ta"] += c_90_ta
-            fleet_sums["90_tot"] += c_90_tot
-
-            fleet_sums["tot_tsi"] += c_tot_tsi
-            fleet_sums["tot_ta"] += c_tot_ta
-            fleet_sums["tot_all"] += c_tot_all
-
-            row_bg = "#FFFFFF" if idx % 2 == 0 else "#F8FAFC"
-            html += f"""
-              <tr style="background-color: {row_bg}; font-size: 11px;">
-                <td style="padding: 7px 10px; font-weight: 700; color: #0F172A; border: 1px solid #E2E8F0;">{v_name}</td>
-                <td style="padding: 7px 10px; text-align: center; font-weight: 600; color: #1E40AF; border: 1px solid #E2E8F0;">{tsi_inc}</td>
-                <td style="padding: 7px 10px; text-align: center; font-weight: 600; color: #6D28D9; border: 1px solid #E2E8F0;">{ta_inc}</td>
-                <td style="padding: 7px 5px; text-align: center; color: #E11D48; border: 1px solid #E2E8F0;">{c_90_tsi or "—"}</td>
-                <td style="padding: 7px 5px; text-align: center; color: #C026D3; border: 1px solid #E2E8F0;">{c_90_ta or "—"}</td>
-                <td style="padding: 7px 5px; text-align: center; font-weight: 700; color: #BE123C; border: 1px solid #E2E8F0;">{c_90_tot or "—"}</td>
-                <td style="padding: 7px 5px; text-align: center; color: #D97706; border: 1px solid #E2E8F0;">{c_30_90_tsi or "—"}</td>
-                <td style="padding: 7px 5px; text-align: center; color: #8B5CF6; border: 1px solid #E2E8F0;">{c_30_90_ta or "—"}</td>
-                <td style="padding: 7px 5px; text-align: center; font-weight: 700; color: #B45309; border: 1px solid #E2E8F0;">{c_30_90_tot or "—"}</td>
-                <td style="padding: 7px 5px; text-align: center; color: #2563EB; border: 1px solid #E2E8F0;">{c_0_30_tsi or "—"}</td>
-                <td style="padding: 7px 5px; text-align: center; color: #7C3AED; border: 1px solid #E2E8F0;">{c_0_30_ta or "—"}</td>
-                <td style="padding: 7px 5px; text-align: center; font-weight: 700; color: #1D4ED8; border: 1px solid #E2E8F0;">{c_0_30_tot or "—"}</td>
-                <td style="padding: 7px 5px; text-align: center; font-weight: 700; color: #1E3A8A; border: 1px solid #E2E8F0;">{c_tot_tsi or "—"}</td>
-                <td style="padding: 7px 5px; text-align: center; font-weight: 700; color: #581C87; border: 1px solid #E2E8F0;">{c_tot_ta or "—"}</td>
-                <td style="padding: 7px 5px; text-align: center; font-weight: 800; color: #0F172A; background-color: #EEF2F6; border: 1px solid #E2E8F0;">{c_tot_all or "—"}</td>
-              </tr>
-            """
-        html += f"""
-            </tbody>
-            <tfoot>
-              <tr style="background-color: #E2E8F0; font-weight: 700; color: #0F172A; font-size: 11px;">
-                <td style="padding: 8px 10px; border: 1px solid #CBD5E1;">FLEET TOTAL</td>
-                <td style="padding: 8px 10px; text-align: center; border: 1px solid #CBD5E1;">All {ROLE_DISPLAY_NAMES['TSI']}</td>
-                <td style="padding: 8px 10px; text-align: center; border: 1px solid #CBD5E1;">All {ROLE_DISPLAY_NAMES['TA']}</td>
-                <td style="padding: 8px 5px; text-align: center; color: #E11D48; border: 1px solid #CBD5E1;">{fleet_sums['90_tsi']}</td>
-                <td style="padding: 8px 5px; text-align: center; color: #C026D3; border: 1px solid #CBD5E1;">{fleet_sums['90_ta']}</td>
-                <td style="padding: 8px 5px; text-align: center; color: #BE123C; font-weight: 800; border: 1px solid #CBD5E1;">{fleet_sums['90_tot']}</td>
-                <td style="padding: 8px 5px; text-align: center; color: #D97706; border: 1px solid #CBD5E1;">{fleet_sums['30_90_tsi']}</td>
-                <td style="padding: 8px 5px; text-align: center; color: #8B5CF6; border: 1px solid #CBD5E1;">{fleet_sums['30_90_ta']}</td>
-                <td style="padding: 8px 5px; text-align: center; color: #B45309; font-weight: 800; border: 1px solid #CBD5E1;">{fleet_sums['30_90_tot']}</td>
-                <td style="padding: 8px 5px; text-align: center; color: #2563EB; border: 1px solid #CBD5E1;">{fleet_sums['0_30_tsi']}</td>
-                <td style="padding: 8px 5px; text-align: center; color: #7C3AED; border: 1px solid #CBD5E1;">{fleet_sums['0_30_ta']}</td>
-                <td style="padding: 8px 5px; text-align: center; color: #1D4ED8; font-weight: 800; border: 1px solid #CBD5E1;">{fleet_sums['0_30_tot']}</td>
-                <td style="padding: 8px 5px; text-align: center; color: #1E3A8A; font-weight: 800; border: 1px solid #CBD5E1;">{fleet_sums['tot_tsi']}</td>
-                <td style="padding: 8px 5px; text-align: center; color: #581C87; font-weight: 800; border: 1px solid #CBD5E1;">{fleet_sums['tot_ta']}</td>
-                <td style="padding: 8px 5px; text-align: center; color: #0F172A; font-size: 12px; font-weight: 800; background-color: #CBD5E1; border: 1px solid #94A3B8;">{fleet_sums['tot_all']}</td>
-              </tr>
-            </tfoot>
-        """
+    if not sections_html:
+        sections_html.append(f"""
+        <div style="margin-top:24px;padding:24px;text-align:center;background:#F8FAFC;border:1px solid #CBD5E1;border-radius:8px;color:#64748B;font-size:13px;">
+            No pending {_html_escape(stage_heading.lower(), quote=True)} items found.
+        </div>
+        """)
 
     safe_summary_filename = _html_escape(str(filename), quote=True)
-    if stage_label and stage_label.upper() == "INVOICE":
-        attachment_msg = f"<strong>Attachment Included:</strong> The complete detailed Excel report (<strong>{safe_summary_filename}</strong>) is attached to this email with interactive <strong>Vendor Summary</strong> (Sheet 1), <strong>Vessel Ageing Matrix</strong>, and all drill-down item records."
+    if stage_upper == "INVOICE":
+        attachment_desc = "Full interactive Excel workbook with Vendor Summary, Vessel Ageing Matrix, ageing bracket breakdowns (Below 30, 30-90, Above 90 Days), and complete item details."
     else:
-        attachment_msg = f"<strong>Attachment Included:</strong> The complete detailed Excel report (<strong>{safe_summary_filename}</strong>) is attached to this email with all vessel-wise drill-down item records."
+        attachment_desc = "Full interactive Excel workbook with Vessel Ageing Matrix, ageing bracket breakdowns (Below 30, 30-90, Above 90 Days), and all vessel-wise item details."
 
-    html += f"""
-          </table>
+    body_html = f"""<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{_html_escape(banner_title, quote=True)}</title>
+</head>
+<body style="margin:0;padding:24px 12px;background:#F1F5F9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1E293B;">
+<div style="max-width:960px;margin:0 auto;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:12px;overflow:hidden;box-shadow:0 4px 12px rgba(15,23,42,0.06);">
+
+    <!-- Header Banner -->
+    <div style="background:{banner_bg};padding:24px 28px;color:#FFFFFF;">
+        <div style="font-size:11px;text-transform:uppercase;letter-spacing:1px;opacity:0.8;margin-bottom:4px;font-weight:700;">OZELLAR MARINE MANAGEMENT &bull; PI TRACKER</div>
+        <h1 style="margin:0;font-size:20px;font-weight:800;letter-spacing:-0.2px;">{_html_escape(banner_title, quote=True)}</h1>
+        <div style="margin-top:6px;font-size:12px;opacity:0.85;">Generated on {date_str} &bull; 5-Week Weekly Backlog Trend ({_html_escape(str(wk_start), quote=True)} to {_html_escape(str(wk_end), quote=True)}) &bull; {visible_vessel_count} Active {"Vessel" if visible_vessel_count == 1 else "Vessels"}</div>
+    </div>
+
+    <div style="padding:24px 28px;">
+        <!-- KPI Summary Cards -->
+        <div style="overflow-x:auto;-webkit-overflow-scrolling:touch;">
+        <table style="width:100%;min-width:520px;border-collapse:separate;border-spacing:8px;margin-bottom:8px;" cellpadding="0" cellspacing="0">
+            <tr>
+                <td style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:12px 14px;text-align:center;width:20%;">
+                    <div style="font-size:10px;font-weight:700;color:#64748B;text-transform:uppercase;letter-spacing:0.5px;">Total Pending</div>
+                    <div style="font-size:22px;font-weight:800;color:{accent_color};margin-top:4px;">{active_totals.grand_total}</div>
+                </td>
+                <td style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:12px 14px;text-align:center;width:20%;">
+                    <div style="font-size:10px;font-weight:700;color:#64748B;text-transform:uppercase;letter-spacing:0.5px;">90+ Days</div>
+                    <div style="font-size:22px;font-weight:800;color:#DC2626;margin-top:4px;">{active_totals.above_90_total}</div>
+                </td>
+                <td style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:12px 14px;text-align:center;width:20%;">
+                    <div style="font-size:10px;font-weight:700;color:#64748B;text-transform:uppercase;letter-spacing:0.5px;">30&ndash;90 Days</div>
+                    <div style="font-size:22px;font-weight:800;color:#D97706;margin-top:4px;">{active_totals.between_30_90_total}</div>
+                </td>
+                <td style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:12px 14px;text-align:center;width:20%;">
+                    <div style="font-size:10px;font-weight:700;color:#64748B;text-transform:uppercase;letter-spacing:0.5px;">&lt; 30 Days</div>
+                    <div style="font-size:22px;font-weight:800;color:#0284C7;margin-top:4px;">{active_totals.below_30_total}</div>
+                </td>
+                <td style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:12px 14px;text-align:center;width:20%;">
+                    <div style="font-size:10px;font-weight:700;color:#64748B;text-transform:uppercase;letter-spacing:0.5px;">5-Wk Net Change</div>
+                    <div style="font-size:20px;font-weight:800;color:{kpi_trend_color};margin-top:4px;">{kpi_trend_val}</div>
+                    <div style="font-size:9.5px;color:#64748B;margin-top:2px;">{kpi_trend_sub}</div>
+                </td>
+            </tr>
+        </table>
         </div>
 
-        <div style="margin: 0 20px 20px 20px; background-color: #EFF6FF; border: 1px solid #BFDBFE; border-radius: 6px; padding: 14px 18px; font-size: 13px; color: #1E40AF;">
-          {attachment_msg}
+        <!-- Role Sections Tables -->
+        {''.join(sections_html)}
+
+        <!-- Attachment Box -->
+        <div style="margin-top:24px;padding:14px 18px;background:#F8FAFC;border:1px dashed #CBD5E1;border-radius:8px;">
+            <strong style="color:#0F172A;font-size:13px;">Attached Spreadsheet: {safe_summary_filename}</strong>
+            <div style="font-size:11px;color:#64748B;margin-top:3px;">
+                {attachment_desc}
+            </div>
         </div>
 
-        <div style="background-color: #F8FAFC; border-top: 1px solid #E2E8F0; padding: 14px 20px; font-size: 11px; color: #64748B; text-align: center;">
-          Sent by PI Follow-up Tracker &bull; data@ozellar.com
+        <!-- Footer -->
+        <div style="margin-top:24px;border-top:1px solid #E2E8F0;padding-top:14px;font-size:11px;color:#64748B;line-height:1.5;">
+            This summary was dispatched automatically by Ozellar PI Monitoring Engine.<br>
+            For live updates, interactive vessel drill-down, or immediate action, please access the <strong>PI Tracker</strong>.
         </div>
-      </div>
-    </body>
-    </html>
-    """
-    return html
+    </div>
+</div>
+</body>
+</html>"""
+    return body_html
 
 
-MANDATORY_TO_EMAILS = ["kunalchandra@ozellar.com", "Karunya.pius@ozellar.com"]
-DEFAULT_CC_EMAILS = ["purchase@ozellar.com"]
-
-
-@router.post("/preview-summary-email", response_model=PreviewPendingSummaryEmailResponse)
-def preview_pending_items_summary_email(
+def _prepare_stage_summary_email_context(
+    db: Session,
     payload: SendPendingSummaryEmailRequest,
-    db: Session = Depends(get_db),
-) -> PreviewPendingSummaryEmailResponse:
+) -> dict:
     target_role = (payload.role or "ALL").strip().upper()
     if target_role not in ("ALL", "TSI", "TA"):
         raise HTTPException(
@@ -4363,62 +4520,117 @@ def preview_pending_items_summary_email(
             detail="Invalid role. Must be 'ALL', 'TSI', or 'TA'.",
         )
 
-    items = _compute_pending_items(db)
-    if payload.stage:
-        stage_clean = payload.stage.strip()
-        items = [i for i in items if (i.stage or "").upper() == stage_clean.upper()]
+    all_items = _compute_pending_items(db)
+    stage_clean = payload.stage.strip() if payload.stage and payload.stage.strip() else None
+    stage_upper = (stage_clean or "").upper()
+
+    sub_filter = "all"
+    metric = "total"
+    if stage_upper == "REQUISITION":
+        stage_items = [i for i in all_items if (i.stage or "").upper() == "REQUISITION"]
+        if payload.critical is True:
+            sub_filter = "critical"
+            metric = "crit_req"
+            stage_items = [i for i in stage_items if i.critical is True]
+        elif payload.ageing_90 is True:
+            sub_filter = "ageing_90"
+            metric = "age90_req"
+            stage_items = [i for i in stage_items if (i.ageing_days or 0) > 90]
+        else:
+            metric = "req"
+    elif stage_upper == "PURCHASE ORDER":
+        metric = "po"
+        stage_items = [i for i in all_items if (i.stage or "").upper() == "PURCHASE ORDER"]
+    elif stage_upper == "INVOICE":
+        metric = "inv"
+        stage_items = [i for i in all_items if (i.stage or "").upper() == "INVOICE"]
+    elif stage_clean:
+        stage_items = [i for i in all_items if (i.stage or "").upper() == stage_upper]
     else:
-        stage_clean = None
+        stage_items = all_items
 
     target_role_display = ROLE_DISPLAY_NAMES.get(target_role, target_role)
-    if stage_clean and target_role != "ALL":
-        attachment_filename = f"{stage_clean.replace(' ', '_')}_{target_role_display.replace(' ', '_')}_Pending_Ageing.xlsx"
+    role_suffix = target_role_display.replace(" ", "_") if target_role != "ALL" else "All"
+    items_for_role = (
+        [i for i in stage_items if (i.owner_role or "").upper() in _OWNER_ROLES]
+        if target_role == "ALL"
+        else [i for i in stage_items if (i.owner_role or "").upper() == target_role]
+    )
+
+    date_str = datetime.now().strftime("%d %b %Y")
+    if stage_upper == "REQUISITION" and sub_filter == "critical":
+        attachment_filename = f"Critical_Requisition_{role_suffix}_Pending_Ageing.xlsx"
+        default_subject = f"Critical Requisitions - {target_role_display} Pending Ageing & Trend Summary ({date_str})"
+    elif stage_upper == "REQUISITION" and sub_filter == "ageing_90":
+        attachment_filename = f"Overdue_90_Requisition_{role_suffix}_Pending_Ageing.xlsx"
+        default_subject = f"90+ Days Requisitions - {target_role_display} Pending Ageing & Trend Summary ({date_str})"
     elif stage_clean:
-        attachment_filename = f"{stage_clean.replace(' ', '_')}_All_Pending_Ageing.xlsx"
-    elif target_role != "ALL":
-        attachment_filename = f"Fleet_{target_role_display.replace(' ', '_')}_Pending_Ageing.xlsx"
+        attachment_filename = f"{stage_clean.replace(' ', '_')}_{role_suffix}_Pending_Ageing.xlsx"
+        default_subject = f"{stage_clean} - {target_role_display} Pending Ageing & Trend Summary ({date_str})"
     else:
-        attachment_filename = "Fleet_All_Pending_Ageing.xlsx"
+        attachment_filename = f"Fleet_{role_suffix}_Pending_Ageing.xlsx"
+        default_subject = f"Fleet {target_role_display} Pending Ageing & Trend Summary ({date_str})"
+
+    trend_map, week_labels = _compute_5_week_trends(db, all_items, metric=metric)
+    tsi_groups, tsi_totals = _build_stage_summary_role_groups("TSI", stage_items, trend_map)
+    ta_groups, ta_totals = _build_stage_summary_role_groups("TA", stage_items, trend_map)
+
+    fleet_trend, fleet_statuses, fleet_diff, fleet_status = _aggregate_trend_series(
+        [tsi_totals.weekly_trend, ta_totals.weekly_trend]
+    )
+    fleet_totals = PendingStageSummaryTotals(
+        above_90_total=tsi_totals.above_90_total + ta_totals.above_90_total,
+        between_30_90_total=tsi_totals.between_30_90_total + ta_totals.between_30_90_total,
+        below_30_total=tsi_totals.below_30_total + ta_totals.below_30_total,
+        grand_total=tsi_totals.grand_total + ta_totals.grand_total,
+        weekly_trend=fleet_trend,
+        weekly_trend_statuses=fleet_statuses,
+        trend_diff=fleet_diff,
+        trend_status=fleet_status,
+    )
 
     html_body = _build_pending_items_html_summary(
-        items=items,
+        tsi_groups=tsi_groups,
+        ta_groups=ta_groups,
+        tsi_totals=tsi_totals,
+        ta_totals=ta_totals,
+        fleet_totals=fleet_totals,
+        week_labels=week_labels,
         role_label=target_role,
         filename=attachment_filename,
         stage_label=stage_clean,
+        sub_filter=sub_filter,
     )
 
-    if target_role == "TSI":
-        target_users = db.query(User).filter(User.rank == "TSI", User.is_active.is_(True)).all()
-    elif target_role == "TA":
-        target_users = db.query(User).filter(User.rank == "TA", User.is_active.is_(True)).all()
-    else:
-        target_users = db.query(User).filter(User.rank.in_(["TSI", "TA"]), User.is_active.is_(True)).all()
+    return {
+        "target_role": target_role,
+        "stage_clean": stage_clean,
+        "stage_items": stage_items,
+        "items_for_role": items_for_role,
+        "attachment_filename": attachment_filename,
+        "default_subject": default_subject,
+        "html_body": html_body,
+    }
 
-    # Roster emails + mandatory TO recipients
-    to_emails_set = {u.email.strip() for u in target_users if u.email and u.email.strip()}
-    for m in MANDATORY_TO_EMAILS:
-        to_emails_set.add(m.strip())
-    default_to_emails = sorted(to_emails_set)
-    default_cc_emails = list(DEFAULT_CC_EMAILS)
 
-    date_str = datetime.now().strftime("%d %b %Y")
-    if stage_clean:
-        default_subject = f"{stage_clean} - {target_role_display} Pending Ageing Summary ({date_str})"
-    else:
-        default_subject = f"Fleet {target_role_display} Pending Ageing Summary ({date_str})"
-
-    from_mailbox = "data@ozellar.com"
+@router.post("/preview-summary-email", response_model=PreviewPendingSummaryEmailResponse)
+def preview_pending_items_summary_email(
+    payload: SendPendingSummaryEmailRequest,
+    db: Session = Depends(get_db),
+) -> PreviewPendingSummaryEmailResponse:
+    ctx = _prepare_stage_summary_email_context(db, payload)
+    default_to_emails, default_cc_emails = _resolve_summary_recipients(db, ctx["target_role"])
 
     return PreviewPendingSummaryEmailResponse(
-        role=target_role,
-        stage=stage_clean,
-        subject=default_subject,
-        from_mailbox=from_mailbox,
+        role=ctx["target_role"],
+        stage=ctx["stage_clean"],
+        subject=ctx["default_subject"],
+        from_mailbox="data@ozellar.com",
         default_to_emails=default_to_emails,
         default_cc_emails=default_cc_emails,
-        attachment_filename=attachment_filename,
-        items_count=len(items),
-        html_body=html_body,
+        attachment_filename=ctx["attachment_filename"],
+        items_count=len(ctx["items_for_role"]),
+        html_body=ctx["html_body"],
     )
 
 
@@ -4428,25 +4640,14 @@ def send_pending_items_summary_email(
     db: Session = Depends(get_db),
     current_user: User = Depends(_writers),
 ) -> SendPendingSummaryEmailResponse:
-    target_role = (payload.role or "ALL").strip().upper()
-    if target_role not in ("ALL", "TSI", "TA"):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid role. Must be 'ALL', 'TSI', or 'TA'.",
-        )
-
-    items = _compute_pending_items(db)
-    if payload.stage:
-        stage_clean = payload.stage.strip()
-        items = [i for i in items if (i.stage or "").upper() == stage_clean.upper()]
-    else:
-        stage_clean = None
-
+    ctx = _prepare_stage_summary_email_context(db, payload)
+    target_role = ctx["target_role"]
+    stage_clean = ctx["stage_clean"]
     role_filter = [target_role] if target_role in ("TSI", "TA") else None
     stage_filter = [stage_clean] if stage_clean else None
 
     workbook = _build_pending_items_ageing_workbook(
-        items=items,
+        items=ctx["stage_items"],
         stage_filter=stage_filter,
         role_filter=role_filter,
     )
@@ -4456,47 +4657,13 @@ def send_pending_items_summary_email(
     buffer.seek(0)
     attachment_bytes = buffer.getvalue()
 
-    target_role_display = ROLE_DISPLAY_NAMES.get(target_role, target_role)
-    if stage_clean and target_role != "ALL":
-        attachment_filename = f"{stage_clean.replace(' ', '_')}_{target_role_display.replace(' ', '_')}_Pending_Ageing.xlsx"
-    elif stage_clean:
-        attachment_filename = f"{stage_clean.replace(' ', '_')}_All_Pending_Ageing.xlsx"
-    elif target_role != "ALL":
-        attachment_filename = f"Fleet_{target_role_display.replace(' ', '_')}_Pending_Ageing.xlsx"
-    else:
-        attachment_filename = "Fleet_All_Pending_Ageing.xlsx"
-
-    html_body = _build_pending_items_html_summary(
-        items=items,
-        role_label=target_role,
-        filename=attachment_filename,
-        stage_label=stage_clean,
+    recipients, cc_recipients = _resolve_summary_recipients(
+        db,
+        target_role,
+        to_emails=payload.to_emails,
+        cc_emails=payload.cc_emails,
+        test_email=payload.test_email,
     )
-
-    # Determine recipients:
-    # 1. If payload.test_email is passed, send to that single test email only
-    # 2. If payload.to_emails is passed (e.g. user modified in UI modal), send to EXACTLY what was requested!
-    # 3. Else fallback to querying DB users with corresponding rank + MANDATORY_TO_EMAILS (only if to_emails is None/empty)
-    if payload.test_email and payload.test_email.strip():
-        recipients = [payload.test_email.strip()]
-        cc_recipients = []
-    elif payload.to_emails is not None and len(payload.to_emails) > 0:
-        recipients = sorted({e.strip() for e in payload.to_emails if e and e.strip()})
-        cc_source = payload.cc_emails if payload.cc_emails is not None else []
-        cc_recipients = sorted({e.strip() for e in cc_source if e and e.strip()})
-    else:
-        if target_role == "TSI":
-            target_users = db.query(User).filter(User.rank == "TSI", User.is_active.is_(True)).all()
-        elif target_role == "TA":
-            target_users = db.query(User).filter(User.rank == "TA", User.is_active.is_(True)).all()
-        else:
-            target_users = db.query(User).filter(User.rank.in_(["TSI", "TA"]), User.is_active.is_(True)).all()
-        to_set = {u.email.strip() for u in target_users if u.email and u.email.strip()}
-        for m in MANDATORY_TO_EMAILS:
-            to_set.add(m.strip())
-        recipients = sorted(to_set)
-        cc_source = payload.cc_emails if payload.cc_emails is not None else DEFAULT_CC_EMAILS
-        cc_recipients = sorted({e.strip() for e in cc_source if e and e.strip()})
 
     if not recipients:
         raise HTTPException(
@@ -4506,27 +4673,19 @@ def send_pending_items_summary_email(
 
     _validate_recipients(recipients, cc_recipients)
 
-    # Determine Subject
-    date_str = datetime.now().strftime("%d %b %Y")
-    if payload.subject and payload.subject.strip():
-        subject = payload.subject.strip()
-    elif stage_clean:
-        subject = f"{stage_clean} - {target_role_display} Pending Ageing Summary ({date_str})"
-    else:
-        subject = f"Fleet {target_role_display} Pending Ageing Summary ({date_str})"
-
+    subject = payload.subject.strip() if payload.subject and payload.subject.strip() else ctx["default_subject"]
     from_mailbox = "data@ozellar.com"
 
     try:
         send_mail(
             to_emails=recipients,
             subject=subject,
-            html_body=html_body,
+            html_body=ctx["html_body"],
             from_mailbox=from_mailbox,
             cc_emails=cc_recipients,
             attachments=[
                 {
-                    "name": attachment_filename,
+                    "name": ctx["attachment_filename"],
                     "contentType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     "contentBytes": attachment_bytes,
                 }
@@ -4546,7 +4705,7 @@ def send_pending_items_summary_email(
         cc_recipients=cc_recipients,
         subject=subject,
         from_mailbox=from_mailbox,
-        attachment_filename=attachment_filename,
-        items_count=len(items),
+        attachment_filename=ctx["attachment_filename"],
+        items_count=len(ctx["items_for_role"]),
     )
 
