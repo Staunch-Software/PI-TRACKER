@@ -11,6 +11,8 @@
 # (is_current = False) rather than replaced/deleted, before the new one is inserted as current.
 # ===========================================================================
 import logging
+import uuid
+from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -28,9 +30,90 @@ from app.services.soa_scraper.line_item_extractor import ExtractedLineItem, extr
 from app.services.soa_scraper.ms_graph_client import GraphMessage, MsGraphClient
 from app.services.soa_scraper.normalize import extract_domain, normalize_invoice_number, parse_iso_date
 from app.services.soa_scraper.subject_filter import looks_like_invoice_subject, looks_like_soa_subject
-from app.services.soa_scraper.table_extraction import extract_all_tables
+from app.services.soa_scraper.table_extraction import Table, extract_all_tables
 
 log = logging.getLogger(__name__)
+
+
+def create_or_supersede_soa_document(
+    db: Session,
+    *,
+    vessel_cache: dict[str, str],
+    tables: list[Table],
+    items: list[ExtractedLineItem],
+    sender_email: str,
+    sender_name: str | None,
+    sender_domain: str,
+    canonical_domain: str,
+    vendor_name_raw: str | None,
+    subject: str | None,
+    received_at: datetime,
+    mailbox: str,
+    has_attachment: bool,
+    graph_message_id: str | None = None,
+    internet_message_id: str | None = None,
+) -> SoaDocument:
+    """Shared by the scheduled mail poll (ingest_soa_mailbox below) and the manual-upload endpoint
+    (api/routes/soa_entries.py) — both need the identical supersede-then-insert-document-and-
+    line-items sequence so a manually-uploaded SOA ends up indistinguishable from one the poller
+    fetched itself. graph_message_id/internet_message_id are NOT NULL+unique on SoaDocument but
+    have no real Graph message behind a manual upload, so a fresh uuid4 is generated for each when
+    omitted."""
+    # Soft-delete the vendor's previous current SOA, keyed on canonical_domain — not raw
+    # sender_domain — so an aliased vendor (see SoaVendorDomainAlias docstring) correctly
+    # supersedes across its different sending domains instead of appearing as two vendors.
+    db.execute(
+        SoaDocument.__table__.update()
+        .where(SoaDocument.canonical_domain == canonical_domain, SoaDocument.is_current.is_(True))
+        .values(is_current=False)
+    )
+
+    doc = SoaDocument(
+        graph_message_id=graph_message_id or str(uuid.uuid4()),
+        internet_message_id=internet_message_id or str(uuid.uuid4()),
+        mailbox=mailbox,
+        sender_email=sender_email,
+        sender_name=sender_name,
+        sender_domain=sender_domain,
+        canonical_domain=canonical_domain,
+        vendor_name_raw=vendor_name_raw,
+        subject=subject,
+        received_at=received_at,
+        is_current=True,
+        has_attachment=has_attachment,
+        raw_tables_json=[
+            {"rows": t.rows, "context_text": t.context_text, "source": t.source} for t in tables
+        ],
+    )
+    db.add(doc)
+    db.flush()  # populate doc.id for the line items below
+
+    for item in items:
+        vessel_id = _resolve_vessel_id(db, item.vessel_name, vessel_cache)
+        db.add(
+            SoaLineItem(
+                soa_document_id=doc.id,
+                invoice_number=item.invoice_number,
+                invoice_number_normalized=normalize_invoice_number(item.invoice_number),
+                invoice_date=parse_iso_date(item.invoice_date),
+                amount=item.amount,
+                remaining_amount=item.remaining_amount,
+                currency=item.currency,
+                vessel_name_raw=item.vessel_name,
+                vessel_id=vessel_id,
+                raw_json={
+                    "invoice_number": item.invoice_number,
+                    "invoice_date": item.invoice_date,
+                    "amount": item.amount,
+                    "remaining_amount": item.remaining_amount,
+                    "currency": item.currency,
+                    "vessel_name": item.vessel_name,
+                    "unparsed": item.invoice_number.startswith("UNPARSED-"),
+                },
+            )
+        )
+
+    return doc
 
 
 def _resolve_vessel_id(db: Session, vessel_name: str | None, vessel_cache: dict[str, str]) -> str | None:
@@ -172,19 +255,11 @@ def ingest_soa_mailbox(
                 )
             ]
 
-        # Soft-delete the vendor's previous current SOA, keyed on canonical_domain — not raw
-        # sender_domain — so an aliased vendor (see SoaVendorDomainAlias docstring) correctly
-        # supersedes across its different sending domains instead of appearing as two vendors.
-        db.execute(
-            SoaDocument.__table__.update()
-            .where(SoaDocument.canonical_domain == canonical_domain, SoaDocument.is_current.is_(True))
-            .values(is_current=False)
-        )
-
-        doc = SoaDocument(
-            graph_message_id=message.id,
-            internet_message_id=message.internet_message_id,
-            mailbox=mailbox,
+        doc = create_or_supersede_soa_document(
+            db,
+            vessel_cache=vessel_cache,
+            tables=tables,
+            items=items,
             sender_email=message.sender_email,
             sender_name=message.sender_name,
             sender_domain=sender_domain,
@@ -192,40 +267,12 @@ def ingest_soa_mailbox(
             vendor_name_raw=vendor_name,
             subject=message.subject,
             received_at=message.received_at,
-            is_current=True,
+            mailbox=mailbox,
             has_attachment=message.has_attachments,
-            raw_tables_json=[
-                {"rows": t.rows, "context_text": t.context_text, "source": t.source} for t in tables
-            ],
+            graph_message_id=message.id,
+            internet_message_id=internet_message_id,
         )
-        db.add(doc)
-        db.flush()  # populate doc.id for the line items below
         seen_internet_ids.add(internet_message_id)
-
-        for item in items:
-            vessel_id = _resolve_vessel_id(db, item.vessel_name, vessel_cache)
-            db.add(
-                SoaLineItem(
-                    soa_document_id=doc.id,
-                    invoice_number=item.invoice_number,
-                    invoice_number_normalized=normalize_invoice_number(item.invoice_number),
-                    invoice_date=parse_iso_date(item.invoice_date),
-                    amount=item.amount,
-                    remaining_amount=item.remaining_amount,
-                    currency=item.currency,
-                    vessel_name_raw=item.vessel_name,
-                    vessel_id=vessel_id,
-                    raw_json={
-                        "invoice_number": item.invoice_number,
-                        "invoice_date": item.invoice_date,
-                        "amount": item.amount,
-                        "remaining_amount": item.remaining_amount,
-                        "currency": item.currency,
-                        "vessel_name": item.vessel_name,
-                        "unparsed": item.invoice_number.startswith("UNPARSED-"),
-                    },
-                )
-            )
 
         db.commit()
         new_count += 1

@@ -62,3 +62,9 @@ class SoaKpisOut(CamelModel):
 
 class SoaRematchResult(CamelModel):
     matched_count: int
+
+
+class SoaManualUploadResult(CamelModel):
+    soa_document_id: uuid.UUID
+    line_item_count: int
+    unparsed: bool  # true if no recognizable table/header was found (see line_item_extractor.py)

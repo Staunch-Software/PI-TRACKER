@@ -6,6 +6,7 @@ import { SearchIcon } from '../components/common/SearchIcon';
 import { useRole } from '../auth/useRole';
 import { SoaKpiStrip } from '../components/soa/SoaKpiStrip';
 import { SoaVendorTable } from '../components/soa/SoaVendorTable';
+import { SoaManualUploadModal } from '../components/soa/SoaManualUploadModal';
 import './SOA.css';
 
 type MatchFilter = SoaMatchSource | 'ALL';
@@ -26,6 +27,7 @@ const FETCH_ALL_PAGE_SIZE = 5000;
 export function SOAPage() {
   const [matchFilter, setMatchFilter] = useState<MatchFilter>('ALL');
   const [search, setSearch] = useState('');
+  const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const { canEdit } = useRole();
   const queryClient = useQueryClient();
 
@@ -65,19 +67,34 @@ export function SOAPage() {
         </div>
         
         {canEdit && (
-          <button
-            type="button"
-            className="soa-btn-primary"
-            onClick={() => rematchMutation.mutate()}
-            disabled={rematchMutation.isPending}
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ animation: rematchMutation.isPending ? 'spin 1s linear infinite' : 'none' }}>
-              <polyline points="23 4 23 10 17 10"></polyline>
-              <polyline points="1 20 1 14 7 14"></polyline>
-              <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
-            </svg>
-            {rematchMutation.isPending ? 'Rematching…' : 'Rematch Now'}
-          </button>
+          <div style={{ display: 'flex', gap: 10 }}>
+            <button
+              type="button"
+              className="soa-btn-primary"
+              style={{ background: 'var(--color-surface-alt, #fff)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+              onClick={() => setUploadModalOpen(true)}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="17 8 12 3 7 8"></polyline>
+                <line x1="12" y1="3" x2="12" y2="15"></line>
+              </svg>
+              Upload SOA
+            </button>
+            <button
+              type="button"
+              className="soa-btn-primary"
+              onClick={() => rematchMutation.mutate()}
+              disabled={rematchMutation.isPending}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ animation: rematchMutation.isPending ? 'spin 1s linear infinite' : 'none' }}>
+                <polyline points="23 4 23 10 17 10"></polyline>
+                <polyline points="1 20 1 14 7 14"></polyline>
+                <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+              </svg>
+              {rematchMutation.isPending ? 'Rematching…' : 'Rematch Now'}
+            </button>
+          </div>
         )}
       </div>
 
@@ -115,6 +132,10 @@ export function SOAPage() {
 
         <SoaVendorTable items={entriesQuery.data?.items ?? []} />
       </div>
+
+      {uploadModalOpen && (
+        <SoaManualUploadModal items={entriesQuery.data?.items ?? []} onClose={() => setUploadModalOpen(false)} />
+      )}
     </div>
   );
 }
