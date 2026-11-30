@@ -182,12 +182,11 @@ async def manual_upload_soa(
             detail="Please upload a PDF or Excel (.xlsx/.xlsm) file",
         )
 
-    if not tables:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No table could be read from this file",
-        )
-
+    # No early "no table found" rejection here — a vendor format with no drawn table gridlines at
+    # all (a borderless, whitespace-aligned export — confirmed live: Hempel's SAP-style statement)
+    # is the SAME "deterministic parsing couldn't make sense of this layout" case ingest_soa_mailbox
+    # already handles by falling through to the UNPARSED-... placeholder below, not a dead-end
+    # error with no record created at all.
     vessel_cache = {
         normalize_vessel_name(name): str(vessel_id)
         for vessel_id, name in db.execute(select(Vessel.id, Vessel.name)).all()
