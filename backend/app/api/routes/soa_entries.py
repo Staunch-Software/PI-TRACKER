@@ -1,5 +1,7 @@
+import email
 import io
 import re
+from email import policy as email_policy
 from collections import Counter
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
@@ -37,7 +39,7 @@ from app.services.soa_scraper.ingest import create_or_supersede_soa_document
 from app.services.soa_scraper.line_item_extractor import ExtractedLineItem, extract_line_items
 from app.services.soa_scraper.matching import build_match_sources, match_invoice, rematch_all_current_line_items
 from app.services.soa_scraper.normalize import normalize_invoice_number
-from app.services.soa_scraper.table_extraction import pdf_tables, xlsx_tables
+from app.services.soa_scraper.table_extraction import extract_all_tables, pdf_tables, xlsx_tables
 from app.services.vendor_mapping_importer import normalize_vendor_name
 
 router = APIRouter(prefix="/soa-entries", tags=["soa-entries"])
@@ -240,6 +242,41 @@ def rematch_soa_entries(
     return {"matched_count": count}
 
 
+def _parse_eml(data: bytes) -> tuple[str, list[dict]]:
+    """Parses a raw .eml file (an email saved from Outlook/Gmail as "Save As > .eml", or dragged
+    straight out of a mail client) into the same (body_html, attachments) shape extract_all_tables
+    already expects from a live Graph fetch — most vendor SOAs live in the email BODY itself, not
+    an attachment (confirmed live across this module's own vendor audits), so this covers the
+    common case the PDF/Excel-only upload path above can't: a user who downloaded the one mail the
+    poller missed/misparsed and wants to feed it through the exact same table extraction by hand."""
+    msg = email.message_from_bytes(data, policy=email_policy.default)
+
+    body_html = ""
+    html_part = msg.get_body(preferencelist=("html",))
+    if html_part is not None:
+        body_html = html_part.get_content()
+
+    attachments: list[dict] = []
+    for part in msg.iter_attachments():
+        try:
+            content = part.get_content()
+        except Exception:
+            continue
+        if isinstance(content, str):
+            content = content.encode("utf-8", errors="ignore")
+        elif not isinstance(content, (bytes, bytearray)):
+            continue
+        attachments.append(
+            {
+                "name": part.get_filename() or "",
+                "content_type": part.get_content_type(),
+                "bytes": bytes(content),
+            }
+        )
+
+    return body_html, attachments
+
+
 @router.post("/manual-upload", response_model=SoaManualUploadResult)
 async def manual_upload_soa(
     file: UploadFile,
@@ -263,10 +300,13 @@ async def manual_upload_soa(
         tables = pdf_tables(await file.read())
     elif filename.endswith((".xlsx", ".xlsm")) or "spreadsheetml" in content_type:
         tables = xlsx_tables(await file.read())
+    elif filename.endswith(".eml") or content_type == "message/rfc822":
+        body_html, eml_attachments = _parse_eml(await file.read())
+        tables = extract_all_tables(body_html, eml_attachments)
     else:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Please upload a PDF or Excel (.xlsx/.xlsm) file",
+            detail="Please upload a PDF, Excel (.xlsx/.xlsm), or .eml file",
         )
 
     # No early "no table found" rejection here — a vendor format with no drawn table gridlines at
