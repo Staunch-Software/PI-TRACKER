@@ -153,7 +153,12 @@ def _scrape() -> dict[str, list[dict]]:
             browser.close()
             raise RuntimeError("Session expired / not authenticated — SmartPAL bounced to the login page.")
 
-        page.wait_for_selector("#ddlCategory", timeout=30000)
+        # Kendo's backing <input id="ddlCategory"> is deliberately display:none (the widget
+        # renders its own styled dropdown beside it) — confirmed live 2026-12-01 this reliably
+        # times out against Playwright's default "visible" wait state, so wait for "attached"
+        # instead, same as elsewhere in this codebase when a Kendo widget's real control isn't
+        # the visible element.
+        page.wait_for_selector("#ddlCategory", state="attached", timeout=30000)
         page.wait_for_timeout(2000)
 
         rows_by_category: dict[str, list[dict]] = {}
