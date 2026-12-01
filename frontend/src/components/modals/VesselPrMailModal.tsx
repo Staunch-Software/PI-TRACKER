@@ -1,7 +1,8 @@
-import { useState, useEffect, type FormEvent, type KeyboardEvent } from 'react';
+import { useState, useEffect, useMemo, type FormEvent, type KeyboardEvent } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import DOMPurify from 'dompurify';
 import { api, ApiError } from '../../lib/api';
+import { formatPlainEmailBodyHtml } from '../../lib/emailBodyFormat';
 import type {
   PreviewVesselPrReviewEmailResponse,
   SendVesselPrReviewEmailResponse,
@@ -140,6 +141,7 @@ function AlertTriangleIcon() {
 
 export function VesselPrMailModal({ vesselName, prType, role = 'ALL', onClose, onSuccess }: Props) {
   const [subject, setSubject] = useState('');
+  const [body, setBody] = useState('');
   const [toEmails, setToEmails] = useState<string[]>([]);
   const [toInput, setToInput] = useState('');
   const [ccEmails, setCcEmails] = useState<string[]>([]);
@@ -168,6 +170,7 @@ export function VesselPrMailModal({ vesselName, prType, role = 'ALL', onClose, o
   useEffect(() => {
     if (previewData) {
       setSubject(previewData.subject);
+      setBody(previewData.body ?? '');
       setToEmails(previewData.defaultToEmails || []);
       setCcEmails(
         previewData.defaultCcEmails && previewData.defaultCcEmails.length > 0
@@ -177,6 +180,18 @@ export function VesselPrMailModal({ vesselName, prType, role = 'ALL', onClose, o
     }
   }, [previewData]);
 
+  const isBodyEdited = previewData ? body !== (previewData.body ?? '') : body.trim().length > 0;
+
+  const previewHtml = useMemo(() => {
+    const rawHtml = previewData?.htmlBody || '<p>No preview generated</p>';
+    if (!isBodyEdited) return rawHtml;
+    const replacement = formatPlainEmailBodyHtml(body);
+    return rawHtml.replace(
+      /<!-- VESSEL_PR_BODY_START -->[\s\S]*?<!-- VESSEL_PR_BODY_END -->/,
+      () => `<!-- VESSEL_PR_BODY_START -->\n${replacement}\n<!-- VESSEL_PR_BODY_END -->`
+    );
+  }, [previewData?.htmlBody, body, isBodyEdited]);
+
   const sendMutation = useMutation({
     mutationFn: () =>
       api.post<SendVesselPrReviewEmailResponse>('/pending-items/vessel-pr-review/send-email', {
@@ -184,6 +199,7 @@ export function VesselPrMailModal({ vesselName, prType, role = 'ALL', onClose, o
         prType,
         role,
         subject,
+        body: isBodyEdited ? body : null,
         toEmails,
         ccEmails,
       } as VesselPrReviewEmailRequest),
@@ -571,6 +587,35 @@ export function VesselPrMailModal({ vesselName, prType, role = 'ALL', onClose, o
                   />
                 </div>
 
+                {/* Body Field */}
+                <div className="vessel-mail-field-row">
+                  <div className="vessel-mail-field-label-group">
+                    <label className="vessel-mail-field-label" htmlFor="vessel-mail-body-input">
+                      Body:
+                    </label>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <span className="vessel-mail-field-hint">Editable message shown above the PR table</span>
+                      {isBodyEdited && previewData?.body !== undefined && (
+                        <button
+                          type="button"
+                          className="vessel-mail-body-reset"
+                          onClick={() => setBody(previewData.body ?? '')}
+                        >
+                          Reset Default
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <textarea
+                    id="vessel-mail-body-input"
+                    className="vessel-mail-body-textarea"
+                    value={body}
+                    onChange={(e) => setBody(e.target.value)}
+                    placeholder="Enter email message to display above the requisitions table (optional)…"
+                    rows={5}
+                  />
+                </div>
+
                 {/* Excel Attachment Card */}
                 <div className="vessel-mail-attachment-card">
                   <div className="vessel-mail-attachment-icon">
@@ -657,7 +702,7 @@ export function VesselPrMailModal({ vesselName, prType, role = 'ALL', onClose, o
                 <div className="vessel-mail-html-preview-card">
                   <div
                     className="vessel-mail-html-body"
-                    dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(previewData?.htmlBody || '<p>No preview generated</p>') }}
+                    dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(previewHtml) }}
                   />
                 </div>
               </div>

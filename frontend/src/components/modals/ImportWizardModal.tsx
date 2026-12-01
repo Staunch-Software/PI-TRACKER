@@ -95,7 +95,7 @@ export function ImportWizardModal({ onClose }: Props) {
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-panel" style={{ maxWidth: 920 }} onClick={(e) => e.stopPropagation()}>
+      <div className="modal-panel import-wizard-modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h2>Import from Excel {step === 'preview' ? '— Review' : step === 'result' ? '— Done' : ''}</h2>
           <button className="modal-close" onClick={onClose} aria-label="Close">
@@ -107,17 +107,8 @@ export function ImportWizardModal({ onClose }: Props) {
           {step === 'upload' && (
             <div>
               {/* Download template banner */}
-              <div style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 14,
-                padding: '14px 18px',
-                marginBottom: 20,
-                background: 'linear-gradient(135deg, var(--color-primary, #1E3A5F) 0%, #2d5b9e 100%)',
-                borderRadius: 10,
-                boxShadow: '0 2px 12px rgba(30,58,95,0.18)',
-              }}>
-                <div style={{ flex: 1 }}>
+              <div className="import-template-banner">
+                <div className="import-template-banner-body">
                   <p style={{ margin: 0, fontWeight: 700, color: '#fff', fontSize: 14, display: 'flex', alignItems: 'center', gap: 6 }}>
                     <DownloadTemplateIcon size={18} /> Download the Import Template
                   </p>
@@ -126,21 +117,11 @@ export function ImportWizardModal({ onClose }: Props) {
                   </p>
                 </div>
                 <button
-                  className="btn"
+                  className="btn import-template-btn"
                   disabled={isDownloading}
                   onClick={handleDownloadTemplate}
                   style={{
-                    background: '#fff',
-                    color: 'var(--color-primary, #1E3A5F)',
-                    fontWeight: 700,
-                    fontSize: 13,
-                    padding: '8px 18px',
-                    borderRadius: 7,
-                    border: 'none',
                     cursor: isDownloading ? 'not-allowed' : 'pointer',
-                    whiteSpace: 'nowrap',
-                    boxShadow: '0 1px 4px rgba(0,0,0,0.12)',
-                    transition: 'opacity 0.15s',
                     opacity: isDownloading ? 0.7 : 1,
                   }}
                 >
@@ -151,6 +132,7 @@ export function ImportWizardModal({ onClose }: Props) {
               </div>
 
               <div
+                className="import-upload-dropzone"
                 onDragOver={(e) => {
                   e.preventDefault();
                   setIsDragging(true);
@@ -167,13 +149,7 @@ export function ImportWizardModal({ onClose }: Props) {
                 }}
                 style={{
                   border: `2px dashed ${isDragging ? 'var(--color-primary)' : 'var(--color-border)'}`,
-                  borderRadius: 12,
-                  padding: '40px 20px',
-                  textAlign: 'center',
                   background: isDragging ? 'var(--color-bg-hover)' : 'var(--color-bg-subtle)',
-                  transition: 'all 0.2s ease',
-                  cursor: 'pointer',
-                  position: 'relative',
                   marginTop: 20,
                 }}
               >
@@ -192,7 +168,7 @@ export function ImportWizardModal({ onClose }: Props) {
                 <div style={{ marginBottom: 12, display: 'flex', justifyContent: 'center', color: file ? 'var(--color-success)' : 'var(--color-text-muted)' }}>
                   {file ? <DocumentCheckIcon size={40} /> : <FolderUploadIcon size={40} />}
                 </div>
-                <h3 style={{ margin: '0 0 8px', fontSize: 16, color: 'var(--color-text)' }}>
+                <h3 className="import-upload-filename">
                   {file ? file.name : 'Click or drag your Excel file here'}
                 </h3>
                 <p style={{ margin: 0, fontSize: 13, color: 'var(--color-text-muted)' }}>
@@ -218,7 +194,7 @@ export function ImportWizardModal({ onClose }: Props) {
                 <span><strong>{parseResult.duplicateRows}</strong> duplicates
                 </span>
               </div>
-              <div className="table-scroll" style={{ maxHeight: 360, border: '1px solid var(--color-border)', borderRadius: 8 }}>
+              <div className="table-scroll import-preview-scroll">
                 <table className="data-table">
                   <thead>
                     <tr>

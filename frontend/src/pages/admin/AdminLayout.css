@@ -766,6 +766,7 @@
   color: #64748B;
   margin: 0 0 24px;
   line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .admin-confirm-text strong {
@@ -792,6 +793,17 @@
 
   .admin-confirm-actions button {
     flex: 1; /* Cancel / Confirm share the width equally */
+  }
+}
+
+@media (max-width: 360px) {
+  .admin-confirm-actions {
+    flex-direction: column-reverse;
+    gap: 8px;
+  }
+
+  .admin-confirm-actions button {
+    width: 100%;
   }
 }
 
@@ -863,6 +875,26 @@
   .admin-table td {
     padding: 20px 28px;
   }
+  .admin-confirm-modal {
+    max-width: 560px;
+    padding: 36px 32px 30px;
+    border-radius: 16px;
+  }
+  .admin-confirm-icon {
+    width: 56px;
+    height: 56px;
+    font-size: 26px;
+  }
+  .admin-confirm-title {
+    font-size: 22px;
+  }
+  .admin-confirm-text {
+    font-size: 16px;
+  }
+  .admin-confirm-actions button {
+    font-size: 15.5px;
+    padding: 12px 24px;
+  }
 }
 
 /* ==========================================================================
@@ -901,5 +933,20 @@
   .user-modal .modal-body {
     padding-top: 12px;
     padding-bottom: 12px;
+  }
+
+  .admin-confirm-modal {
+    padding: 18px 18px 16px;
+  }
+
+  .admin-confirm-icon {
+    width: 40px;
+    height: 40px;
+    margin-bottom: 10px;
+    font-size: 18px;
+  }
+
+  .admin-confirm-text {
+    margin-bottom: 14px;
   }
 }

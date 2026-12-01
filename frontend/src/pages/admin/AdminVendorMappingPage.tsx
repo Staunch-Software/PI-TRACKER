@@ -2,13 +2,15 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { api } from '../../lib/api';
+import { api, ApiError } from '../../lib/api';
 import { DEPARTMENT_LABELS, Department, type VendorMapping, type VendorMappingHealthCheck } from '../../shared';
+import { ConfirmDialog } from '../../components/modals/ConfirmDialog';
 import { VendorMappingModal } from '../../components/modals/VendorMappingModal';
 import { VendorMappingImportWizardModal } from '../../components/modals/VendorMappingImportWizardModal';
 import { TrashIcon } from '../../components/common/TrashIcon';
 import { EditIcon } from '../../components/common/EditIcon';
 import { SearchIcon } from '../../components/common/SearchIcon';
+import { Toast } from '../../components/common/Toast';
 import { formatDate } from '../../lib/format';
 
 interface DropdownOption {
@@ -180,6 +182,8 @@ export function AdminVendorMappingPage() {
   const [modalMapping, setModalMapping] = useState<VendorMapping | null>(null);
   const [isAdding, setIsAdding] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
+  const [confirmMapping, setConfirmMapping] = useState<VendorMapping | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [department, setDepartment] = useState<Department | 'ALL'>('ALL');
   const queryClient = useQueryClient();
@@ -206,6 +210,8 @@ export function AdminVendorMappingPage() {
       queryClient.invalidateQueries({ queryKey: ['admin-vendor-mapping'] });
       queryClient.invalidateQueries({ queryKey: ['audit-log'] });
     },
+    onError: (err) => setActionError(err instanceof ApiError ? err.message : 'Failed to update vendor mapping.'),
+    onSettled: () => setConfirmMapping(null),
   });
 
   const renameMutation = useMutation({
@@ -219,10 +225,8 @@ export function AdminVendorMappingPage() {
   });
 
   function handleDelete(mapping: VendorMapping) {
-    const verb = mapping.active ? 'Deactivate' : 'Reactivate';
-    if (window.confirm(`${verb} ${mapping.vendorName}?`)) {
-      deactivateMutation.mutate(mapping);
-    }
+    setActionError(null);
+    setConfirmMapping(mapping);
   }
 
   const filtered = (mappingsQuery.data ?? []).filter((m) => {
@@ -382,6 +386,21 @@ export function AdminVendorMappingPage() {
       )}
 
       {isImporting && <VendorMappingImportWizardModal onClose={() => setIsImporting(false)} />}
+
+      {confirmMapping && (
+        <ConfirmDialog
+          title={confirmMapping.active ? 'Deactivate Vendor Mapping' : 'Reactivate Vendor Mapping'}
+          message={`${confirmMapping.active ? 'Deactivate' : 'Reactivate'} ${confirmMapping.vendorName}?`}
+          confirmLabel={confirmMapping.active ? 'Deactivate' : 'Reactivate'}
+          confirmingLabel={confirmMapping.active ? 'Deactivating…' : 'Reactivating…'}
+          variant={confirmMapping.active ? 'danger' : 'primary'}
+          isConfirming={deactivateMutation.isPending}
+          onConfirm={() => deactivateMutation.mutate(confirmMapping)}
+          onCancel={() => setConfirmMapping(null)}
+        />
+      )}
+
+      {actionError && <Toast type="error" message={actionError} onClose={() => setActionError(null)} duration={5000} />}
     </>
   );
 }

@@ -183,6 +183,7 @@ class SendPendingSummaryEmailRequest(CamelModel):
     ageing_90: bool | None = None
     test_email: str | None = None
     subject: str | None = None
+    body: str | None = None
     to_emails: list[str] | None = None
     cc_emails: list[str] | None = None
 
@@ -204,6 +205,7 @@ class PreviewPendingSummaryEmailResponse(CamelModel):
     role: str
     stage: str | None
     subject: str
+    body: str = ""
     from_mailbox: str
     default_to_emails: list[str]
     default_cc_emails: list[str] = []
@@ -249,6 +251,7 @@ class VesselPrReviewEmailRequest(CamelModel):
     pr_type: str = "ageing_90"  # "all" | "critical" | "ageing_90"
     role: str = "ALL"  # "ALL" | "TSI" | "TA"
     subject: str | None = None
+    body: str | None = None
     to_emails: list[str] | None = None
     cc_emails: list[str] | None = None
     test_email: str | None = None
@@ -258,6 +261,7 @@ class PreviewVesselPrReviewEmailResponse(CamelModel):
     vessel_name: str
     pr_type: str
     subject: str
+    body: str = ""
     from_mailbox: str
     default_to_emails: list[str]
     default_cc_emails: list[str] = []

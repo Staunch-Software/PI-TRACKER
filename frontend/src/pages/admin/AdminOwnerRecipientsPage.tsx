@@ -1,16 +1,20 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { api } from '../../lib/api';
+import { api, ApiError } from '../../lib/api';
 import type { OwnerRecipient } from '../../shared';
+import { ConfirmDialog } from '../../components/modals/ConfirmDialog';
 import { OwnerRecipientModal } from '../../components/modals/OwnerRecipientModal';
 import { EditIcon } from '../../components/common/EditIcon';
 import { TrashIcon } from '../../components/common/TrashIcon';
+import { Toast } from '../../components/common/Toast';
 
 export function AdminOwnerRecipientsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [modalRecipient, setModalRecipient] = useState<OwnerRecipient | null>(null);
   const [isAdding, setIsAdding] = useState(false);
+  const [confirmRecipient, setConfirmRecipient] = useState<OwnerRecipient | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const queryClient = useQueryClient();
 
   const recipientsQuery = useQuery({
@@ -25,13 +29,13 @@ export function AdminOwnerRecipientsPage() {
       queryClient.invalidateQueries({ queryKey: ['admin-owner-recipients'] });
       queryClient.invalidateQueries({ queryKey: ['audit-log'] });
     },
+    onError: (err) => setActionError(err instanceof ApiError ? err.message : 'Failed to update recipient.'),
+    onSettled: () => setConfirmRecipient(null),
   });
 
   function handleToggleActive(recipient: OwnerRecipient) {
-    const verb = recipient.isActive ? 'Deactivate' : 'Reactivate';
-    if (window.confirm(`${verb} ${recipient.name ?? recipient.email}?`)) {
-      deactivateMutation.mutate(recipient);
-    }
+    setActionError(null);
+    setConfirmRecipient(recipient);
   }
 
   return (
@@ -107,6 +111,25 @@ export function AdminOwnerRecipientsPage() {
           }}
         />
       )}
+
+      {confirmRecipient && (
+        <ConfirmDialog
+          title={confirmRecipient.isActive ? 'Deactivate Owner Recipient' : 'Reactivate Owner Recipient'}
+          message={
+            confirmRecipient.isActive
+              ? `Deactivate ${confirmRecipient.name ?? confirmRecipient.email}? They will stop receiving owner reminder emails.`
+              : `Reactivate ${confirmRecipient.name ?? confirmRecipient.email}? They will start receiving owner reminder emails again.`
+          }
+          confirmLabel={confirmRecipient.isActive ? 'Deactivate' : 'Reactivate'}
+          confirmingLabel={confirmRecipient.isActive ? 'Deactivating…' : 'Reactivating…'}
+          variant={confirmRecipient.isActive ? 'danger' : 'primary'}
+          isConfirming={deactivateMutation.isPending}
+          onConfirm={() => deactivateMutation.mutate(confirmRecipient)}
+          onCancel={() => setConfirmRecipient(null)}
+        />
+      )}
+
+      {actionError && <Toast type="error" message={actionError} onClose={() => setActionError(null)} duration={5000} />}
     </>
   );
 }

@@ -2118,6 +2118,7 @@ table.data-table thead th.col-has-filter {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  padding-right: 52px; /* keep clear of floating .gallery-absolute-close button */
   color: #fff;
   font-size: 14px;
   font-weight: 600;
@@ -2549,9 +2550,207 @@ table.dashboard-mini-table thead th {
   transform: translateY(-1px);
 }
 
+.modal-footer .btn-danger {
+  background: linear-gradient(135deg, #EF4444 0%, #DC2626 100%);
+  color: #ffffff;
+  border: none;
+  box-shadow: 0 4px 12px rgba(220, 38, 38, 0.28);
+}
+
+.modal-footer .btn-danger:hover:not(:disabled) {
+  background: linear-gradient(135deg, #DC2626 0%, #B91C1C 100%);
+  box-shadow: 0 6px 16px rgba(220, 38, 38, 0.38);
+  transform: translateY(-1px);
+}
+
+/* Modern ConfirmDialog */
+.confirm-dialog-overlay {
+  z-index: 1050;
+}
+
+.modal-panel.confirm-dialog-panel {
+  position: relative;
+  max-width: 420px;
+  border-radius: 18px;
+  box-shadow: 0 24px 48px -12px rgba(15, 23, 42, 0.28), 0 0 0 1px rgba(15, 23, 42, 0.06);
+}
+
+.confirm-dialog-close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 1;
+}
+
+.confirm-dialog-body {
+  padding: 28px 26px 22px;
+  text-align: center;
+}
+
+.confirm-dialog-icon {
+  width: 52px;
+  height: 52px;
+  margin: 0 auto 16px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.confirm-dialog-icon.danger {
+  background: #FEE2E2;
+  color: #DC2626;
+  box-shadow: inset 0 0 0 1px #FECACA;
+}
+
+.confirm-dialog-icon.primary {
+  background: #EFF6FF;
+  color: #0284C7;
+  box-shadow: inset 0 0 0 1px #BAE6FD;
+}
+
+.confirm-dialog-title {
+  margin: 0 0 8px;
+  font-size: 18px;
+  font-weight: 700;
+  color: #0F172A;
+  letter-spacing: -0.015em;
+  padding: 0 16px;
+}
+
+.confirm-dialog-message {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: #475569;
+  overflow-wrap: anywhere;
+}
+
+.modal-footer.confirm-dialog-footer {
+  justify-content: center;
+  padding: 16px 24px 22px;
+  gap: 12px;
+  border-top: 1px solid rgba(2, 6, 23, 0.06);
+  background: #F8FAFC;
+}
+
+.modal-footer.confirm-dialog-footer .btn {
+  min-width: 112px;
+  justify-content: center;
+}
+
+@media (max-width: 480px) {
+  .confirm-dialog-body {
+    padding: 24px 18px 18px;
+  }
+
+  .modal-footer.confirm-dialog-footer {
+    padding: 14px 18px 18px;
+  }
+
+  .modal-footer.confirm-dialog-footer .btn {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+}
+
+@media (min-width: 2560px) {
+  .modal-panel.confirm-dialog-panel {
+    max-width: 520px;
+  }
+
+  .confirm-dialog-icon {
+    width: 60px;
+    height: 60px;
+  }
+
+  .confirm-dialog-title {
+    font-size: 22px;
+  }
+
+  .confirm-dialog-message {
+    font-size: 16px;
+  }
+}
+
+/* Import Wizard shared responsive layout */
+.modal-panel.import-wizard-modal {
+  max-width: 920px;
+}
+
+.import-template-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 14px 18px;
+  margin-bottom: 20px;
+  background: linear-gradient(135deg, var(--color-primary, #1E3A5F) 0%, #2d5b9e 100%);
+  border-radius: 10px;
+  box-shadow: 0 2px 12px rgba(30, 58, 95, 0.18);
+  box-sizing: border-box;
+  max-width: 100%;
+}
+
+.import-template-banner-body {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.import-template-btn {
+  background: #fff;
+  color: var(--color-primary, #1E3A5F);
+  font-weight: 700;
+  font-size: 13px;
+  padding: 8px 18px;
+  border-radius: 7px;
+  border: none;
+  white-space: nowrap;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+  transition: opacity 0.15s;
+  flex-shrink: 0;
+  max-width: 100%;
+}
+
+.import-upload-dropzone {
+  border-radius: 12px;
+  padding: 40px 20px;
+  text-align: center;
+  transition: all 0.2s ease;
+  cursor: pointer;
+  position: relative;
+  box-sizing: border-box;
+  max-width: 100%;
+}
+
+.import-upload-filename {
+  margin: 0 0 8px;
+  font-size: 16px;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.import-preview-scroll {
+  max-height: 360px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+}
+
 /* ==========================================================================
    MODAL RESPONSIVENESS (all modals)
    ========================================================================== */
+
+/* Tablets (768px - 1023px) */
+@media (min-width: 768px) and (max-width: 1023px) {
+  .gallery-sidebar {
+    width: 250px;
+  }
+
+  .gallery-preview {
+    padding: 24px;
+  }
+}
 
 /* Tablets and phones */
 @media (max-width: 767px) {
@@ -2567,10 +2766,12 @@ table.dashboard-mini-table thead th {
 
   .modal-header {
     padding: 16px 18px;
+    gap: 10px;
   }
 
   .modal-header h2 {
     font-size: 16px;
+    overflow-wrap: anywhere;
   }
 
   .modal-body {
@@ -2580,6 +2781,25 @@ table.dashboard-mini-table thead th {
   .modal-footer {
     padding: 14px 18px;
     gap: 10px;
+  }
+
+  .import-upload-dropzone {
+    padding: 28px 14px;
+  }
+
+  .import-preview-scroll {
+    max-height: 280px;
+  }
+
+  .pagination {
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 12px;
+  }
+
+  .page-size-control {
+    flex-wrap: wrap;
+    gap: 6px;
   }
 
   /* Add PI modal */
@@ -2611,9 +2831,13 @@ table.dashboard-mini-table thead th {
   .form-grid-3-col {
     grid-template-columns: 1fr 1fr;
   }
+
+  .gallery-preview-toolbar {
+    padding-right: 0;
+  }
 }
 
-/* Phones: single-column forms, full-width footer buttons */
+/* Phones: single-column forms, flexible footer buttons */
 @media (max-width: 575px) {
   .form-grid,
   .form-grid-2-col,
@@ -2626,22 +2850,68 @@ table.dashboard-mini-table thead th {
     grid-column: span 1;
   }
 
+  .modal-footer {
+    flex-wrap: wrap;
+  }
+
   .modal-footer .btn {
-    flex: 1;
+    flex: 1 1 auto;
     justify-content: center;
     padding-left: 12px;
     padding-right: 12px;
   }
+
+  .field input:not([type="checkbox"]):not([type="radio"]),
+  .field select,
+  .field textarea {
+    font-size: 16px;
+    max-width: 100%;
+  }
+
+  .import-template-banner {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 14px;
+    gap: 12px;
+  }
+
+  .import-template-banner-body {
+    flex: none;
+    width: 100%;
+  }
+
+  .import-template-btn {
+    width: 100%;
+    text-align: center;
+    padding: 10px 14px;
+  }
+}
+
+/* Very small phones (<= 400px) */
+@media (max-width: 400px) {
+  .modal-header {
+    padding: 14px;
+  }
+
+  .modal-body {
+    padding: 14px;
+  }
+
+  .modal-footer {
+    padding: 12px 14px;
+    gap: 8px;
+  }
 }
 
 /* Short screens (landscape phones, heavy browser zoom) */
-@media (max-height: 500px) {
+@media (max-height: 560px) {
   .modal-overlay {
     padding: 8px;
   }
 
   .modal-panel,
-  .add-pi-modal-panel {
+  .add-pi-modal-panel,
+  .gallery-panel {
     max-height: calc(100vh - 16px) !important;
     max-height: calc(100dvh - 16px) !important;
   }
@@ -2650,8 +2920,91 @@ table.dashboard-mini-table thead th {
     padding: 12px 18px;
   }
 
+  .modal-body,
+  .add-pi-scroll-area {
+    padding: 14px 18px;
+  }
+
   .modal-footer {
     padding: 10px 18px;
+  }
+
+  .import-upload-dropzone {
+    padding: 20px 16px;
+  }
+
+  .import-preview-scroll {
+    max-height: 200px;
+  }
+}
+
+/* 4K Displays (>= 2560px) */
+@media (min-width: 2560px) {
+  .modal-panel {
+    max-width: 960px;
+    border-radius: 20px;
+  }
+
+  .modal-panel.import-wizard-modal {
+    max-width: 1180px;
+  }
+
+  .add-pi-modal-panel {
+    max-width: 1120px !important;
+    border-radius: 28px !important;
+  }
+
+  .modal-header {
+    padding: 26px 32px;
+  }
+
+  .modal-header h2,
+  .add-pi-modal-panel .modal-header h2 {
+    font-size: 22px;
+  }
+
+  .modal-close {
+    width: 40px;
+    height: 40px;
+    font-size: 24px;
+  }
+
+  .modal-body,
+  .add-pi-scroll-area {
+    padding: 28px 32px;
+    font-size: 16px;
+  }
+
+  .modal-footer {
+    padding: 22px 32px;
+    gap: 18px;
+  }
+
+  .modal-footer .btn {
+    font-size: 15.5px;
+    padding: 12px 28px;
+  }
+
+  .import-preview-scroll {
+    max-height: 520px;
+  }
+
+  .gallery-panel {
+    max-width: 2200px;
+    border-radius: 24px;
+  }
+
+  .gallery-sidebar {
+    width: 380px;
+  }
+
+  .gallery-sidebar-header h2 {
+    font-size: 22px;
+  }
+
+  .gallery-preview-toolbar {
+    font-size: 16px;
+    padding-right: 60px;
   }
 }
 

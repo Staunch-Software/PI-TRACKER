@@ -623,6 +623,25 @@
 }
 
 /* ==========================================================================
+   SMALL PHONES  (≤ 480px)
+   ========================================================================== */
+
+@media (max-width: 480px) {
+  /* Keep user dropdown aligned inside the viewport on narrow phones */
+  .marine-user-dropdown {
+    position: fixed;
+    top: 66px;
+    right: 12px;
+    left: auto;
+    width: min(268px, calc(100vw - 24px));
+  }
+
+  .marine-dropdown-email {
+    overflow-wrap: anywhere;
+  }
+}
+
+/* ==========================================================================
    VERY SMALL PHONES  (≤ 400px)
    ========================================================================== */
 

@@ -13,6 +13,8 @@ import type {
 import { SearchableSelect, type SearchableSelectOption } from '../common/SearchableSelect';
 import { Toast } from '../common/Toast';
 import { SearchIcon } from '../common/SearchIcon';
+import { PaginationBar } from '../common/PaginationBar';
+import { ConfirmDialog } from '../modals/ConfirmDialog';
 import { VendorAttachmentsModal } from './VendorAttachmentsModal';
 import { VendorBankRequestModal } from './VendorBankRequestModal';
 import { VendorActivityTable } from './VendorActivityTable';
@@ -23,7 +25,7 @@ import { VendorVerificationReminderModal } from './VendorVerificationReminderMod
 import '../../pages/Tracker.css';
 import './VendorManagement.css';
 
-const PAGE_SIZE = 50;
+const DEFAULT_PAGE_SIZE = 50;
 // A tracked vendor's detail fields are still "Refreshing…" from the background scrape for a few
 // seconds after Add/Refresh — poll briefly rather than requiring a manual reload to see it
 // resolve. Restored 2026-11-04: the All/DD tabs rewrite had silently dropped this.
@@ -36,7 +38,7 @@ function anyRowPending(items: VendorTrackerEntry[]): boolean {
   return items.some((e) => e.detailScrapePending);
 }
 
-function buildListUrl(path: string, search: string, page: number, pageSize: number = PAGE_SIZE): string {
+function buildListUrl(path: string, search: string, page: number, pageSize: number = DEFAULT_PAGE_SIZE): string {
   return `${path}?${new URLSearchParams({ search, page: String(page), page_size: String(pageSize) }).toString()}`;
 }
 
@@ -45,12 +47,14 @@ export function VendorManagementPage() {
   const [activeTab, setActiveTab] = useState<VendorTab>('dd');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [pickerValue, setPickerValue] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [attachmentsEntry, setAttachmentsEntry] = useState<TrackedVendorEntry | null>(null);
   const [bankRequestEntry, setBankRequestEntry] = useState<TrackedVendorEntry | null>(null);
   const [verificationReminderEntry, setVerificationReminderEntry] = useState<TrackedVendorEntry | null>(null);
   const [verificationCompleteEntry, setVerificationCompleteEntry] = useState<TrackedVendorEntry | null>(null);
+  const [removeConfirmEntry, setRemoveConfirmEntry] = useState<TrackedVendorEntry | null>(null);
 
   const queryClient = useQueryClient();
 
@@ -94,24 +98,24 @@ export function VendorManagementPage() {
   });
 
   const ddEntriesQuery = useQuery({
-    queryKey: ['vendor-tracker', search, page],
-    queryFn: () => api.get<PaginatedResult<VendorTrackerEntry>>(buildListUrl('/vendor-management', search, page)),
+    queryKey: ['vendor-tracker', search, page, pageSize],
+    queryFn: () => api.get<PaginatedResult<VendorTrackerEntry>>(buildListUrl('/vendor-management', search, page, pageSize)),
     enabled: activeTab === 'dd',
     placeholderData: keepPreviousData,
     refetchInterval: (query) => (anyRowPending(query.state.data?.items ?? []) ? PENDING_REFETCH_MS : false),
   });
 
   const allEntriesQuery = useQuery({
-    queryKey: ['vendor-tracker-all', search, page],
-    queryFn: () => api.get<PaginatedResult<VendorTrackerEntry>>(buildListUrl('/vendor-management/all', search, page)),
+    queryKey: ['vendor-tracker-all', search, page, pageSize],
+    queryFn: () => api.get<PaginatedResult<VendorTrackerEntry>>(buildListUrl('/vendor-management/all', search, page, pageSize)),
     enabled: activeTab === 'all',
     placeholderData: keepPreviousData,
     refetchInterval: (query) => (anyRowPending(query.state.data?.items ?? []) ? PENDING_REFETCH_MS : false),
   });
 
   const anmsEntriesQuery = useQuery({
-    queryKey: ['vendor-tracker-anms', search, page],
-    queryFn: () => api.get<PaginatedResult<VendorTrackerEntry>>(buildListUrl('/vendor-management/anms', search, page)),
+    queryKey: ['vendor-tracker-anms', search, page, pageSize],
+    queryFn: () => api.get<PaginatedResult<VendorTrackerEntry>>(buildListUrl('/vendor-management/anms', search, page, pageSize)),
     enabled: activeTab === 'anms',
     placeholderData: keepPreviousData,
     refetchInterval: (query) => (anyRowPending(query.state.data?.items ?? []) ? PENDING_REFETCH_MS : false),
@@ -123,7 +127,7 @@ export function VendorManagementPage() {
       : activeTab === 'all'
       ? allEntriesQuery
       : anmsEntriesQuery;
-  const totalPages = entriesQuery.data ? Math.max(1, Math.ceil(entriesQuery.data.total / PAGE_SIZE)) : 1;
+  const totalPages = entriesQuery.data ? Math.max(1, Math.ceil(entriesQuery.data.total / pageSize)) : 1;
 
   const vendorPickerOptions: SearchableSelectOption[] = useMemo(() => {
     const alreadyDd = new Set((ddEntriesQuery.data?.items ?? []).map((e) => e.vendorCode));
@@ -180,14 +184,12 @@ export function VendorManagementPage() {
     mutationFn: (entryId: string) => api.delete(`/vendor-management/${entryId}`),
     onSuccess: invalidateLists,
     onError: (err) => setError(err instanceof ApiError ? err.message : 'Failed to remove vendor.'),
+    onSettled: () => setRemoveConfirmEntry(null),
   });
 
   function handleRemove(entry: VendorTrackerEntry) {
     if (!entry.id) return;
-    if (!window.confirm(`Remove ${entry.vendorName ?? entry.vendorCode} from the DD Vendors list? This does not delete the vendor itself.`)) {
-      return;
-    }
-    removeMutation.mutate(entry.id);
+    setRemoveConfirmEntry(entry as TrackedVendorEntry);
   }
 
   async function handleRefresh(entry: VendorTrackerEntry) {
@@ -356,7 +358,7 @@ export function VendorManagementPage() {
           <VendorManagementTable
             entries={entriesQuery.data?.items ?? []}
             page={page}
-            pageSize={PAGE_SIZE}
+            pageSize={pageSize}
             canEdit={canEdit}
             isRefreshPending={refreshMutation.isPending || ensureTrackingMutation.isPending}
             onRefresh={handleRefresh}
@@ -377,28 +379,18 @@ export function VendorManagementPage() {
                 : 'No vendors match the current search.'
             }
           />
-          <div className="tracker-pagination">
-            <div className="pagination-center">
-              <button className="pagination-nav-btn" disabled={page <= 1} onClick={() => setPage((p) => p - 1)} title="Previous Page">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
-              </button>
-              <div className="pagination-current">
-                Page <strong>{page}</strong> of {totalPages}
-              </div>
-              <button className="pagination-nav-btn" disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)} title="Next Page">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
-              </button>
-            </div>
-            <div className="pagination-right">
-              <span className="pagination-total">
-                {entriesQuery.data ? (
-                  <><strong>{entriesQuery.data.total.toLocaleString()}</strong> vendors</>
-                ) : (
-                  '...'
-                )}
-              </span>
-            </div>
-          </div>
+          <PaginationBar
+            page={page}
+            totalPages={totalPages}
+            pageSize={pageSize}
+            onPageChange={setPage}
+            onPageSizeChange={(size) => {
+              setPageSize(size);
+              setPage(1);
+            }}
+            totalCount={entriesQuery.data?.total}
+            totalLabel="vendors"
+          />
         </>
       )}
         </>
@@ -438,6 +430,19 @@ export function VendorManagementPage() {
             setVerificationCompleteEntry(null);
           }}
           onClose={() => setVerificationCompleteEntry(null)}
+        />
+      )}
+
+      {removeConfirmEntry && (
+        <ConfirmDialog
+          title="Remove DD Vendor"
+          message={`Remove ${removeConfirmEntry.vendorName ?? removeConfirmEntry.vendorCode} from the DD Vendors list? This does not delete the vendor itself.`}
+          confirmLabel="Remove"
+          confirmingLabel="Removing…"
+          variant="danger"
+          isConfirming={removeMutation.isPending}
+          onConfirm={() => removeMutation.mutate(removeConfirmEntry.id)}
+          onCancel={() => setRemoveConfirmEntry(null)}
         />
       )}
 

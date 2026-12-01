@@ -169,13 +169,13 @@ export interface PendingItem {
   disputedAt?: string | null;
   disputedRemarks?: string | null;
   vendorInvoiceNo?: string | null;
-  poAmount?: number | null;
+  poAmount?: number | string | null;
   poCurrency?: string | null;
   invoicePresent?: boolean | null;
   invoiceCount?: number | null;
-  invoiceAmount?: number | null;
+  invoiceAmount?: number | string | null;
   invoiceCurrency?: string | null;
-  amountDifference?: number | null;
+  amountDifference?: number | string | null;
 }
 
 export interface PendingItemsFilterOptions {
@@ -312,6 +312,7 @@ export interface SendPendingSummaryEmailRequest {
   ageing90?: boolean | null;
   testEmail?: string | null;
   subject?: string | null;
+  body?: string | null;
   toEmails?: string[] | null;
   ccEmails?: string[] | null;
 }
@@ -333,6 +334,7 @@ export interface PreviewPendingSummaryEmailResponse {
   role: string;
   stage: string | null;
   subject: string;
+  body?: string;
   fromMailbox: string;
   defaultToEmails: string[];
   defaultCcEmails: string[];
@@ -366,6 +368,7 @@ export interface VesselPrReviewEmailRequest {
   prType?: 'all' | 'critical' | 'ageing_90';
   role?: 'ALL' | 'TSI' | 'TA';
   subject?: string | null;
+  body?: string | null;
   toEmails?: string[] | null;
   ccEmails?: string[] | null;
   testEmail?: string | null;
@@ -375,6 +378,7 @@ export interface PreviewVesselPrReviewEmailResponse {
   vesselName: string;
   prType: string;
   subject: string;
+  body?: string;
   fromMailbox: string;
   defaultToEmails: string[];
   defaultCcEmails: string[];
@@ -701,6 +705,7 @@ export interface PaymentStatusCheckResult {
 export interface SoaVendorMailPreview {
   vendorLabel: string;
   subject: string;
+  body?: string;
   fromMailbox: string;
   defaultToEmails: string[];
   defaultCcEmails: string[];

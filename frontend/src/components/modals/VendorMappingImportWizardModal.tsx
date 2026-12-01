@@ -97,7 +97,7 @@ export function VendorMappingImportWizardModal({ onClose }: Props) {
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-panel" style={{ maxWidth: 920 }} onClick={(e) => e.stopPropagation()}>
+      <div className="modal-panel import-wizard-modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h2>
             Import Vendor Mapping from Excel
@@ -112,6 +112,7 @@ export function VendorMappingImportWizardModal({ onClose }: Props) {
           {step === 'upload' && (
             <div>
               <div
+                className="import-upload-dropzone"
                 onDragOver={(e) => {
                   e.preventDefault();
                   setIsDragging(true);
@@ -128,13 +129,7 @@ export function VendorMappingImportWizardModal({ onClose }: Props) {
                 }}
                 style={{
                   border: `2px dashed ${isDragging ? 'var(--color-primary)' : 'var(--color-border)'}`,
-                  borderRadius: 12,
-                  padding: '40px 20px',
-                  textAlign: 'center',
                   background: isDragging ? 'var(--color-bg-hover)' : 'var(--color-bg-subtle)',
-                  transition: 'all 0.2s ease',
-                  cursor: 'pointer',
-                  position: 'relative',
                 }}
               >
                 <input
@@ -146,7 +141,7 @@ export function VendorMappingImportWizardModal({ onClose }: Props) {
                 <div style={{ marginBottom: 12, display: 'flex', justifyContent: 'center', color: file ? 'var(--color-success)' : 'var(--color-text-muted)' }}>
                   {file ? <DocumentCheckIcon size={40} /> : <FolderUploadIcon size={40} />}
                 </div>
-                <h3 style={{ margin: '0 0 8px', fontSize: 16, color: 'var(--color-text)' }}>
+                <h3 className="import-upload-filename">
                   {file ? file.name : 'Click or drag your Excel file here'}
                 </h3>
                 <p style={{ margin: 0, fontSize: 13, color: 'var(--color-text-muted)' }}>
@@ -212,7 +207,7 @@ export function VendorMappingImportWizardModal({ onClose }: Props) {
                   <strong>{parseResult.errorRows}</strong> with errors (will be rejected)
                 </span>
               </div>
-              <div className="table-scroll" style={{ maxHeight: 360, border: '1px solid var(--color-border)', borderRadius: 8 }}>
+              <div className="table-scroll import-preview-scroll">
                 <table className="data-table">
                   <thead>
                     <tr>

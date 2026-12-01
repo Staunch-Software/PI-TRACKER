@@ -109,6 +109,7 @@ class SoaVendorMailPreview(CamelModel):
 
     vendor_label: str
     subject: str
+    body: str = ""
     from_mailbox: str
     default_to_emails: list[str]
     default_cc_emails: list[str]
@@ -119,6 +120,7 @@ class SoaVendorMailPreview(CamelModel):
 
 class SoaVendorMailSendRequest(CamelModel):
     subject: str
+    body: str | None = None
     to_emails: list[str]
     cc_emails: list[str] = []
 

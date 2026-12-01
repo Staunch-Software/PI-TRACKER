@@ -12,7 +12,7 @@
 
 @media (max-width: 480px) {
   .user-stats-strip {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
     margin-bottom: 14px;
   }
@@ -26,6 +26,7 @@
   display: flex;
   align-items: center;
   gap: 14px;
+  min-width: 0;
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
   transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
 }
@@ -65,18 +66,20 @@
 
 @media (max-width: 480px) {
   .user-stat-card {
-    padding: 10px 12px;
-    gap: 10px;
+    padding: 10px;
+    gap: 8px;
   }
   .user-stat-icon-wrap {
-    width: 34px;
-    height: 34px;
+    width: 30px;
+    height: 30px;
   }
   .user-stat-val {
-    font-size: 19px;
+    font-size: 18px;
   }
   .user-stat-lbl {
-    font-size: 10px;
+    font-size: 9px;
+    letter-spacing: 0.2px;
+    overflow-wrap: break-word;
   }
 }
 
@@ -179,11 +182,16 @@
     align-items: stretch;
   }
   .user-search-wrap {
+    flex: none;
+    min-width: 0;
     width: 100%;
+  }
+  .user-search-input {
+    font-size: 16px;
   }
   .user-filters-group {
     display: grid;
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     width: 100%;
   }
   .user-reset-filters-btn {
@@ -1239,5 +1247,50 @@
 
   .user-permission-card-desc {
     font-size: 13px;
+  }
+}
+
+/* ── Admin User Modal Mobile, Tiny Phone & Short Landscape ── */
+@media (max-width: 767px) {
+  .user-modal-field input[type="text"],
+  .user-modal-field input[type="email"],
+  .user-modal-field input[type="password"],
+  .user-modal-field .modern-dropdown-trigger {
+    font-size: 16px;
+    min-height: 44px;
+  }
+
+  .user-modal-card-header {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .user-active-toggle-card {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+}
+
+@media (max-width: 400px) {
+  .user-modal-card {
+    padding: 12px;
+  }
+
+  .user-permission-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-height: 560px) {
+  .user-modal-form-shell {
+    gap: 12px;
+  }
+
+  .user-modal-card {
+    padding: 12px 14px;
+  }
+
+  .user-modal-card-header {
+    margin-bottom: 8px;
   }
 }
