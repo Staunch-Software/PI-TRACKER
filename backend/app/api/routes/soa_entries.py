@@ -18,6 +18,9 @@ from fastapi.responses import StreamingResponse
 from app.api.deps import require_module_access, require_roles
 from app.core.enums import UserRole
 from app.db.session import get_db
+from app.models.invoice_mail_entry import InvoiceMailEntry
+from app.models.local_invoice_entry import LocalInvoiceEntry
+from app.models.pir_entry import PirEntry
 from app.models.smartpal_invoice_entry import SmartpalInvoiceEntry
 from app.models.user import User
 from app.models.vessel import Vessel
@@ -63,6 +66,59 @@ _SORTABLE_COLUMNS = {
 }
 
 
+def _fill_vessel_from_match(out: list[dict], db: Session) -> None:
+    """Fills vessel_name on rows whose SOA never named a vessel of its own (vessel_id and
+    vessel_name_raw both blank — confirmed live, e.g. Vina's export has no vessel column at all)
+    but DID find a match, from that matched entry's own vessel field — the invoice is tied to a
+    real vessel there even though the vendor's own SOA line didn't say which one. Never overwrites
+    a vessel the SOA itself named; purely fills in rows that would otherwise show "—"."""
+    unknown_rows = [
+        row for row in out
+        if not row.get("vessel_name") and not row.get("vessel_name_raw")
+        and row.get("match_source") != "NONE" and row.get("matched_entry_id")
+    ]
+    if not unknown_rows:
+        return
+
+    vessel_id_to_name = {v_id: name for v_id, name in db.execute(select(Vessel.id, Vessel.name)).all()}
+
+    ids_by_source: dict[str, set] = {}
+    for row in unknown_rows:
+        ids_by_source.setdefault(row["match_source"], set()).add(row["matched_entry_id"])
+
+    fallback_name_by_id: dict[tuple[str, object], str | None] = {}
+
+    if ids_by_source.get("SMARTPAL"):
+        for entry in db.execute(
+            select(SmartpalInvoiceEntry).where(SmartpalInvoiceEntry.id.in_(ids_by_source["SMARTPAL"]))
+        ).scalars():
+            fallback_name_by_id[("SMARTPAL", entry.id)] = entry.vessel_name
+
+    if ids_by_source.get("PIR"):
+        for entry in db.execute(select(PirEntry).where(PirEntry.id.in_(ids_by_source["PIR"]))).scalars():
+            name = vessel_id_to_name.get(entry.assigned_vessel_id) if entry.assigned_vessel_id else None
+            fallback_name_by_id[("PIR", entry.id)] = name or entry.vessel_name
+
+    if ids_by_source.get("INVOICE_MAIL"):
+        for entry in db.execute(
+            select(InvoiceMailEntry).where(InvoiceMailEntry.id.in_(ids_by_source["INVOICE_MAIL"]))
+        ).scalars():
+            name = vessel_id_to_name.get(entry.vessel_id) if entry.vessel_id else None
+            fallback_name_by_id[("INVOICE_MAIL", entry.id)] = name or entry.vessel_name_raw
+
+    if ids_by_source.get("LOCAL_INVOICE"):
+        for entry in db.execute(
+            select(LocalInvoiceEntry).where(LocalInvoiceEntry.id.in_(ids_by_source["LOCAL_INVOICE"]))
+        ).scalars():
+            name = vessel_id_to_name.get(entry.vessel_id) if entry.vessel_id else None
+            fallback_name_by_id[("LOCAL_INVOICE", entry.id)] = name or entry.vessel_name
+
+    for row in unknown_rows:
+        fallback_name = fallback_name_by_id.get((row["match_source"], row["matched_entry_id"]))
+        if fallback_name:
+            row["vessel_name"] = fallback_name
+
+
 def _attach_action_details(rows: list, db: Session) -> list[dict]:
     """Enriches each SOA line item row with who needs to act next right now (or who disputed it),
     reusing the exact TSI/TA ownership rules api/routes/pending_items.py applies to its Invoice
@@ -71,6 +127,7 @@ def _attach_action_details(rows: list, db: Session) -> list[dict]:
     SmartPAL invoice — a PIR/INVOICE_MAIL/NONE match, or a vessel with no known TSI/TA in-charge,
     leaves these fields null."""
     out = [dict(row) for row in rows]
+    _fill_vessel_from_match(out, db)
 
     smartpal_ids = {
         row["matched_entry_id"] for row in out if row["match_source"] == "SMARTPAL" and row["matched_entry_id"]
