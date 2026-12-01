@@ -2,6 +2,8 @@ import { useState, useEffect, useMemo, type FormEvent, type KeyboardEvent } from
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api, ApiError } from '../../lib/api';
 import { formatPlainEmailBodyHtml } from '../../lib/emailBodyFormat';
+import { useDirectoryUserSearch } from '../../lib/useDirectoryUserSearch';
+import { DirectoryAutocompleteDropdown } from '../shared/DirectoryAutocompleteDropdown';
 import type {
   PreviewPendingSummaryEmailResponse,
   SendPendingSummaryEmailResponse,
@@ -211,13 +213,19 @@ export function PendingItemsMailModal({ role, stage, critical = false, mode = 'd
     },
   });
 
-  function handleAddToEmail() {
-    const val = toInput.trim();
+  const { results: toSuggestions } = useDirectoryUserSearch(toInput);
+  const { results: ccSuggestions } = useDirectoryUserSearch(ccInput);
+
+  function addToEmailValue(val: string) {
     if (!val) return;
     if (!toEmails.includes(val)) {
       setToEmails([...toEmails, val]);
     }
     setToInput('');
+  }
+
+  function handleAddToEmail() {
+    addToEmailValue(toInput.trim());
   }
 
   function handleRemoveToEmail(emailToRemove: string) {
@@ -231,13 +239,16 @@ export function PendingItemsMailModal({ role, stage, critical = false, mode = 'd
     }
   }
 
-  function handleAddCcEmail() {
-    const val = ccInput.trim();
+  function addCcEmailValue(val: string) {
     if (!val) return;
     if (!ccEmails.includes(val)) {
       setCcEmails([...ccEmails, val]);
     }
     setCcInput('');
+  }
+
+  function handleAddCcEmail() {
+    addCcEmailValue(ccInput.trim());
   }
 
   function handleRemoveCcEmail(emailToRemove: string) {
@@ -615,12 +626,13 @@ export function PendingItemsMailModal({ role, stage, critical = false, mode = 'd
                         <input
                           type="email"
                           className="pending-mail-chip-input"
-                          placeholder="Type email &amp; press Enter to add…"
+                          placeholder="Type email or a name &amp; press Enter to add…"
                           value={toInput}
                           onChange={(e) => setToInput(e.target.value)}
                           onKeyDown={handleToKeyDown}
                           onBlur={handleAddToEmail}
                         />
+                        <DirectoryAutocompleteDropdown users={toSuggestions} exclude={toEmails} onSelect={addToEmailValue} />
                       </div>
                     </div>
 
@@ -681,12 +693,13 @@ export function PendingItemsMailModal({ role, stage, critical = false, mode = 'd
                         <input
                           type="email"
                           className="pending-mail-chip-input"
-                          placeholder="Add CC email &amp; press Enter…"
+                          placeholder="Add CC email or a name &amp; press Enter…"
                           value={ccInput}
                           onChange={(e) => setCcInput(e.target.value)}
                           onKeyDown={handleCcKeyDown}
                           onBlur={handleAddCcEmail}
                         />
+                        <DirectoryAutocompleteDropdown users={ccSuggestions} exclude={ccEmails} onSelect={addCcEmailValue} />
                       </div>
                     </div>
 

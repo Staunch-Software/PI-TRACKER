@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef, type FormEvent, type KeyboardEvent } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api, ApiError } from '../../lib/api';
+import { useDirectoryUserSearch } from '../../lib/useDirectoryUserSearch';
+import { DirectoryAutocompleteDropdown } from '../shared/DirectoryAutocompleteDropdown';
 import type { InvoiceDisputeMailPreviewResponse, SendInvoiceDisputeMailResponse } from '../../shared';
 
 import './PendingItemsMailModal.css';
@@ -114,6 +116,8 @@ export function InvoiceDisputeMailModal({ invoiceNo, onClose, onSuccess }: Props
   const [sendError, setSendError] = useState<string | null>(null);
   const bodyEditableRef = useRef<HTMLDivElement>(null);
   const bodyInitializedRef = useRef(false);
+  const { results: toSuggestions } = useDirectoryUserSearch(toInput);
+  const { results: ccSuggestions } = useDirectoryUserSearch(ccInput);
 
   const { data: previewData, isLoading, error: fetchError } = useQuery({
     queryKey: ['invoice-dispute-mail-preview', invoiceNo],
@@ -326,11 +330,16 @@ export function InvoiceDisputeMailModal({ invoiceNo, onClose, onSuccess }: Props
                         <input
                           type="email"
                           className="pending-mail-chip-input"
-                          placeholder="Type email &amp; press Enter to add…"
+                          placeholder="Type email or a name &amp; press Enter to add…"
                           value={toInput}
                           onChange={(e) => setToInput(e.target.value)}
                           onKeyDown={handleToKeyDown}
                           onBlur={() => addEmail(toEmails, setToEmails, toInput, setToInput)}
+                        />
+                        <DirectoryAutocompleteDropdown
+                          users={toSuggestions}
+                          exclude={toEmails}
+                          onSelect={(email) => addEmail(toEmails, setToEmails, email, setToInput)}
                         />
                       </div>
                     </div>
@@ -358,11 +367,16 @@ export function InvoiceDisputeMailModal({ invoiceNo, onClose, onSuccess }: Props
                         <input
                           type="email"
                           className="pending-mail-chip-input"
-                          placeholder="Add CC email &amp; press Enter…"
+                          placeholder="Add CC email or a name &amp; press Enter…"
                           value={ccInput}
                           onChange={(e) => setCcInput(e.target.value)}
                           onKeyDown={handleCcKeyDown}
                           onBlur={() => addEmail(ccEmails, setCcEmails, ccInput, setCcInput)}
+                        />
+                        <DirectoryAutocompleteDropdown
+                          users={ccSuggestions}
+                          exclude={ccEmails}
+                          onSelect={(email) => addEmail(ccEmails, setCcEmails, email, setCcInput)}
                         />
                       </div>
                     </div>

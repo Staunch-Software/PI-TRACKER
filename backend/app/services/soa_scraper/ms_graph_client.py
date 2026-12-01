@@ -99,6 +99,31 @@ class MsGraphClient:
             params = None  # nextLink already encodes $top/$orderby/$select
         return messages[:top]
 
+    def search_users(self, query: str, top: int = 10) -> list[dict[str, Any]]:
+        """Tenant-wide directory lookup for the mail-sending modals' To/CC recipient picker —
+        same "type 2-4 letters, matching people show up" behavior as Outlook's own people-picker.
+        Uses Graph's `$search` (not `$filter startswith(...)`) since it fuzzy-matches across
+        multiple fields (displayName, mail, etc.) in one query rather than requiring an exact
+        prefix on a single field — `$search` requires the `ConsistencyLevel: eventual` header,
+        unlike every other call in this client. Needs the `User.Read.All` (or narrower
+        `User.ReadBasic.All`) APPLICATION permission added + tenant-admin-consented on this same
+        Azure AD app registration — NOT yet granted as of 2026-12-01, only Mail.Read is (see
+        module docstring); every call will 403 until that's done in Azure AD, same one-time setup
+        step Mail.Read itself needed."""
+        resp = requests.get(
+            f"{GRAPH_BASE}/users",
+            headers={**self._headers(), "ConsistencyLevel": "eventual"},
+            params={
+                "$search": f'"displayName:{query}" OR "mail:{query}"',
+                "$select": "displayName,mail,userPrincipalName,jobTitle",
+                "$top": top,
+                "$count": "true",
+            },
+            timeout=15,
+        )
+        resp.raise_for_status()
+        return resp.json().get("value", [])
+
     def list_attachments(self, mailbox: str, message_id: str) -> list[dict[str, Any]]:
         resp = requests.get(
             f"{GRAPH_BASE}/users/{mailbox}/messages/{message_id}/attachments",

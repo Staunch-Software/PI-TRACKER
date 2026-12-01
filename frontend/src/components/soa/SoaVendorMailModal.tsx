@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState, type FormEvent, type KeyboardEvent } from
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api, ApiError } from '../../lib/api';
 import { formatPlainEmailBodyHtml } from '../../lib/emailBodyFormat';
+import { useDirectoryUserSearch } from '../../lib/useDirectoryUserSearch';
+import { DirectoryAutocompleteDropdown } from '../shared/DirectoryAutocompleteDropdown';
 import type { SoaVendorMailPreview, SoaVendorMailSendResult } from '../../shared';
 import '../modals/PendingItemsMailModal.css';
 
@@ -99,9 +101,9 @@ function EmailChipsInput({
   placeholder: string;
 }) {
   const [input, setInput] = useState('');
+  const { results: suggestions } = useDirectoryUserSearch(input);
 
-  function commit() {
-    const val = input.trim();
+  function commit(val: string = input.trim()) {
     if (val) onAdd(val);
     setInput('');
   }
@@ -130,8 +132,9 @@ function EmailChipsInput({
         value={input}
         onChange={(e) => setInput(e.target.value)}
         onKeyDown={handleKeyDown}
-        onBlur={commit}
+        onBlur={() => commit()}
       />
+      <DirectoryAutocompleteDropdown users={suggestions} exclude={emails} onSelect={commit} />
     </div>
   );
 }
