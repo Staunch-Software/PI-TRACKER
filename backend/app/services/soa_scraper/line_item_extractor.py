@@ -32,15 +32,25 @@ _HEADER_KEYWORDS: dict[str, list[str]] = {
     # every line item got the PO number stored as its invoice number instead. This relies on
     # Transaction# sitting to the LEFT of Reference# in that export (confirmed), since whichever
     # column is evaluated first (ascending column index) claims the field — see _detect_header.
+    # "our ref" (Japan Marine (S) Pte Ltd / JMS Group's export — confirmed live 2026-12-01) is the
+    # standard accounting-letterhead term for the SENDER's own reference, i.e. their invoice
+    # number — never "your ref" (that's the customer's own reference, e.g. our PO number; adding
+    # it here would risk stealing the invoice_number slot from a real "Invoice No" column that
+    # happens to sit to its right, see _detect_header's left-to-right column_map comment).
     "invoice_number": ["transaction#", "transaction no", "txn#", "txn no", "invoice no", "invoice number",
                         "inv no", "inv.no", "inv#", "reference no", "reference", "ref no", "voucher no",
-                        "voucher", "bill no", "document no"],
+                        "voucher", "bill no", "document no", "our ref"],
     "invoice_date": ["invoice date", "inv date", "bill date", "document date", "date"],
     # "total" (the same ledger export's "Total (FCY)" column — confirmed live) covers a vendor
     # that labels the original amount with no "amount"/"invoice amount" wording at all. "ammount"
     # (Bhagwan Engineering Works' own export — confirmed live 2026-12-01, a real double-M typo in
     # their own template) doesn't contain "amount" as a substring, so it needs its own entry.
-    "amount": ["invoice amount", "gross amount", "total amount", "total", "amount", "ammount", "value", "debit"],
+    # "invoice price" (LIEF MARINE's export — confirmed live 2026-12-01) is that vendor's own label
+    # for the line item's total value — specifically "invoice price", not the bare word "price"
+    # alone, since a generic "price"/"unit price" column (e.g. a per-item cost breakdown) is NOT
+    # the line's own amount and would be the wrong thing to match here.
+    "amount": ["invoice amount", "gross amount", "total amount", "total", "amount", "ammount", "value", "debit",
+               "invoice price"],
     # "remaining amount"/"remaining" must come before the bare "amount" keyword wins by accident
     # (checked in _FIELD_ORDER, not list order, but still: without this, a "Remaining Amount"
     # header only matches on the substring "amount" and collides with a real Amount column —
@@ -151,23 +161,26 @@ def _parse_amount(raw: str | None) -> float | None:
     return value
 
 
-_ISO_DATE_PREFIX_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})")
+_ISO_DATE_PREFIX_RE = re.compile(r"^(\d{4})[-.](\d{2})[-.](\d{2})")
 
 
 def _parse_date(raw: str | None) -> str | None:
-    """Tries unambiguous ISO (YYYY-MM-DD, with or without a trailing time-of-day — confirmed live:
-    Navarino's QuickBooks export writes "2026-08-01 00:00:00") first — dateutil's dayfirst=True
-    below would otherwise happily swap day/month on an already-unambiguous ISO date (confirmed:
-    both "2026-07-10" and "2026-08-01 00:00:00" with dayfirst=True parse with day/month swapped).
-    Falls back to dateutil for every other vendor format (DD/MM/YYYY, DD-Mon-YYYY, etc.), where
-    dayfirst is the right default for this business."""
+    """Tries unambiguous ISO-shaped YYYY-MM-DD first, dash or dot-separated (with or without a
+    trailing time-of-day — confirmed live: Navarino's QuickBooks export writes
+    "2026-08-01 00:00:00"; LIEF MARINE's own export — confirmed live 2026-12-01 — writes
+    "2026.03.12") — dateutil's dayfirst=True below would otherwise happily swap day/month on an
+    already-unambiguous date whose year clearly comes first (confirmed: both "2026-07-10" and
+    "2026.03.12" with dayfirst=True parse with day/month swapped, since dayfirst reorders
+    whichever two components are left once the year is identified, not just DD/MM pairs that
+    start the string). Falls back to dateutil for every other vendor format (DD/MM/YYYY,
+    DD-Mon-YYYY, etc.), where dayfirst is the right default for this business."""
     if not raw or not raw.strip():
         return None
     raw = raw.strip()
     iso_match = _ISO_DATE_PREFIX_RE.match(raw)
     if iso_match:
         try:
-            return date.fromisoformat(iso_match.group(1)).isoformat()
+            return date(*(int(g) for g in iso_match.groups())).isoformat()
         except ValueError:
             return None
     try:
@@ -281,6 +294,25 @@ def _looks_like_blank_trailer_row(row: list[str], column_map: dict[int, str]) ->
     return inv_blank and amounts_blank
 
 
+def _section_currency(row: list[str], column_map: dict[int, str]) -> str | None:
+    """Returns a currency code when this row is a currency-section-header row rather than a real
+    line item — confirmed live 2026-12-01 on Japan Marine (S) Pte Ltd / JMS Group's export, which
+    groups invoices by currency and announces each group with a row carrying ONLY a bare currency
+    code ("EUR", "USD") in the invoice_number column, every other column blank. Without this, that
+    code gets read as a garbage "invoice number" with every other field null (the row doesn't
+    qualify as a _looks_like_blank_trailer_row, since its invoice_number column isn't blank)."""
+    inv_col = next((c for c, f in column_map.items() if f == "invoice_number"), None)
+    amount_cols = [c for c, f in column_map.items() if f in _MIN_HEADER_COLUMNS_FOR_AMOUNT]
+    if inv_col is None or inv_col >= len(row):
+        return None
+    candidate = row[inv_col].strip().upper()
+    if candidate not in _KNOWN_CURRENCY_CODES:
+        return None
+    if amount_cols and not all(c >= len(row) or not row[c].strip() for c in amount_cols):
+        return None
+    return candidate
+
+
 def extract_line_items(tables: list[Table], known_vessel_names: list[str]) -> list[ExtractedLineItem]:
     # Normalized name -> canonical DB spelling, so a match is always reported in the fleet's own
     # casing regardless of how a vendor's source text happened to write it.
@@ -293,6 +325,7 @@ def extract_line_items(tables: list[Table], known_vessel_names: list[str]) -> li
             continue
         header_idx, column_map = detected
         context_vessel = _find_vessel(table.context_text, vessel_lookup)
+        current_section_currency: str | None = None
 
         for row in table.rows[header_idx + 1:]:
             if not any(c.strip() for c in row):
@@ -306,6 +339,10 @@ def extract_line_items(tables: list[Table], known_vessel_names: list[str]) -> li
             if _looks_like_repeated_header(row, column_map):
                 continue
             if _looks_like_blank_trailer_row(row, column_map):
+                continue
+            section_currency = _section_currency(row, column_map)
+            if section_currency:
+                current_section_currency = section_currency
                 continue
 
             claimed: set[int] = set()
@@ -327,6 +364,8 @@ def extract_line_items(tables: list[Table], known_vessel_names: list[str]) -> li
                 currency = None
             if not currency:
                 currency = _detect_currency(row)
+            if not currency:
+                currency = current_section_currency
 
             # Goes through _find_vessel, not a bare equality check, since a vendor's own "Vessel
             # Name" column can itself hold the same free-text phrasing as the table's
