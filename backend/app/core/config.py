@@ -52,6 +52,16 @@ class Settings(BaseSettings):
     ]
     invoice_mailbox: str = "invoice@ozellar.com"
 
+    # How many of each SOA mailbox's newest messages the regular 4-hourly poll scans (paginating
+    # via @odata.nextLink — see ms_graph_client.list_recent_messages). Confirmed live 2026-12-01:
+    # 3 of the 4 polled mailboxes (sunilkumar.s@/Karunya.pius@/viswanathan.n@) are ordinary staff
+    # inboxes that also receive CVs/RFQs/etc, so genuine SOA mail routinely sits well past
+    # position 25 (observed as far back as position ~290) and a small top permanently skips it —
+    # the next poll only looks at the newest 25 again, so anything pushed out never resurfaces.
+    # Every message is already deduped by graph_message_id/internet_message_id regardless of top
+    # (see ingest_soa_mailbox), so raising this is purely additive/safe, just slower per run.
+    soa_poll_top: int = 500
+
     # Our own company's domain(s) — when a polled SOA mailbox's immediate sender is one of these,
     # they're an internal Accounts/Purchase staff member forwarding/replying on an existing
     # vendor thread, NOT the vendor themselves (confirmed live: hemavathy.v@ozellar.com replying

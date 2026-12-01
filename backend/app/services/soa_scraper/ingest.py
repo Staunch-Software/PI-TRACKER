@@ -360,9 +360,9 @@ def run_ingestion() -> None:
         alias_cache = _load_domain_alias_cache(db)
 
         for mailbox in settings.soa_mailboxes:
-            log.info("Polling SOA mailbox: %s", mailbox)
+            log.info("Polling SOA mailbox: %s (top=%d)", mailbox, settings.soa_poll_top)
             try:
-                ingest_soa_mailbox(db, client, mailbox, vessel_cache, alias_cache)
+                ingest_soa_mailbox(db, client, mailbox, vessel_cache, alias_cache, top=settings.soa_poll_top)
             except Exception:
                 log.exception("Failed polling SOA mailbox %s", mailbox)
 
