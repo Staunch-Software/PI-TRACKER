@@ -11,6 +11,7 @@ import type {
 } from '../../shared';
 import { roleLabel } from '../../shared';
 import { SearchIcon } from '../common/SearchIcon';
+import { PaginationBar } from '../common/PaginationBar';
 import { PendingDashboardPage } from './PendingDashboardPage';
 import {
   PendingGroupedDetailedTable,
@@ -132,8 +133,6 @@ const DEFAULT_FILTERS: PendingItemFilters = {
   ageingBracket: '',
 };
 
-const PAGE_SIZE_OPTIONS = [25, 50, 75, 100, 150, 200];
-
 const AGEING_OPTIONS = [
   { label: '90+ Days', value: '90+ Days' },
   { label: '30 to 90 Days', value: '30 to 90 Days' },
@@ -185,10 +184,57 @@ function formatDisplayDate(dateStr: string | null): string {
   }
 }
 
-function formatAmount(amount: number | null | undefined, currency: string | null | undefined): string {
-  if (amount === null || amount === undefined) return '—';
-  const formatted = amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  return currency ? `${currency} ${formatted}` : formatted;
+function parseAmountValue(amount: number | string | null | undefined): number | null {
+  if (amount === null || amount === undefined || amount === '') return null;
+  const num = typeof amount === 'string' ? Number(amount) : amount;
+  return Number.isNaN(num) ? null : num;
+}
+
+function getCurrencyClass(currency: string): string {
+  const c = currency.trim().toUpperCase();
+  if (c === 'USD') return 'currency-usd';
+  if (c === 'EUR') return 'currency-eur';
+  if (c === 'INR') return 'currency-inr';
+  return 'currency-other';
+}
+
+function renderAmountCell(
+  amount: number | string | null | undefined,
+  currency: string | null | undefined,
+  variant: 'po' | 'invoice' | 'diff'
+) {
+  const num = parseAmountValue(amount);
+  if (num === null) {
+    return <span className="amount-empty">—</span>;
+  }
+
+  const locale = currency?.trim().toUpperCase() === 'INR' ? 'en-IN' : 'en-US';
+  const formatted = num.toLocaleString(locale, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+
+  const valueClass =
+    variant === 'diff'
+      ? num < 0
+        ? 'amount-value-negative'
+        : num > 0
+          ? 'amount-value-positive'
+          : 'amount-value-zero'
+      : variant === 'invoice'
+        ? 'amount-value-invoice'
+        : 'amount-value-po';
+
+  return (
+    <span className="amount-display">
+      {currency && (
+        <span className={`amount-currency-tag ${getCurrencyClass(currency)}`}>
+          {currency.trim().toUpperCase()}
+        </span>
+      )}
+      <span className={`amount-value ${valueClass}`}>{formatted}</span>
+    </span>
+  );
 }
 
 function getAgeingClass(days: number | null): string {
@@ -1188,7 +1234,11 @@ export function PendingItemsPage() {
             <>
               <div className="tracker-table-shell">
                 <div className="pending-items-scroll">
-                  <table className="data-table pending-items-table">
+                  <table
+                    className={`data-table pending-items-table${
+                      stage === 'Purchase Order' && ownerRoleFilter === 'Open PO' ? ' open-po-table' : ''
+                    }`}
+                  >
                     {stage === 'Requisition' ? (
                       <>
                         <colgroup>
@@ -1246,14 +1296,14 @@ export function PendingItemsPage() {
                           <col style={{ width: 220 }} />
                           <col style={{ width: 150 }} />
                           <col style={{ width: 190 }} />
-                          {ownerRoleFilter === 'Open PO' && <col style={{ width: 120 }} />}
-                          {ownerRoleFilter === 'Open PO' && <col style={{ width: 140 }} />}
-                          {ownerRoleFilter === 'Open PO' && <col style={{ width: 140 }} />}
-                          {ownerRoleFilter === 'Open PO' && <col style={{ width: 140 }} />}
-                          <col style={{ width: 130 }} />
-                          <col style={{ width: 130 }} />
+                          {ownerRoleFilter === 'Open PO' && <col style={{ width: 125 }} />}
+                          {ownerRoleFilter === 'Open PO' && <col style={{ width: 152 }} />}
+                          {ownerRoleFilter === 'Open PO' && <col style={{ width: 152 }} />}
+                          {ownerRoleFilter === 'Open PO' && <col style={{ width: 152 }} />}
+                          <col style={{ width: 155 }} />
+                          <col style={{ width: 140 }} />
                           <col style={{ width: 100 }} />
-                          <col style={{ width: 110 }} />
+                          <col style={{ width: 115 }} />
                         </colgroup>
                         <thead>
                           <tr>
@@ -1286,18 +1336,18 @@ export function PendingItemsPage() {
                                 </td>
                               )}
                               {ownerRoleFilter === 'Open PO' && (
-                                <td className="amount-cell">{formatAmount(item.poAmount, item.poCurrency)}</td>
+                                <td className="amount-cell">{renderAmountCell(item.poAmount, item.poCurrency, 'po')}</td>
                               )}
                               {ownerRoleFilter === 'Open PO' && (
                                 <td className="amount-cell">
-                                  {item.invoicePresent ? formatAmount(item.invoiceAmount, item.invoiceCurrency) : '—'}
+                                  {item.invoicePresent
+                                    ? renderAmountCell(item.invoiceAmount, item.invoiceCurrency, 'invoice')
+                                    : <span className="amount-empty">—</span>}
                                 </td>
                               )}
                               {ownerRoleFilter === 'Open PO' && (
                                 <td className="amount-cell">
-                                  {item.amountDifference !== null && item.amountDifference !== undefined
-                                    ? formatAmount(item.amountDifference, item.poCurrency)
-                                    : '—'}
+                                  {renderAmountCell(item.amountDifference, item.poCurrency, 'diff')}
                                 </td>
                               )}
                               <td>{renderStatusPill(stage, item.status, item.ownerRole, { disputedBy: item.disputedBy, disputedAt: item.disputedAt, disputedRemarks: item.disputedRemarks })}</td>
@@ -1420,49 +1470,18 @@ export function PendingItemsPage() {
                 </div>
               </div>
 
-              <div className="tracker-pagination">
-                <div className="pagination-left">
-                  <span className="pagination-label">Rows per page:</span>
-                  <div className="pagination-size-pill">
-                    <select
-                      className="pagination-select"
-                      value={PAGE_SIZE_OPTIONS.includes(pageSize) ? pageSize : ''}
-                      onChange={(e) => {
-                        if (e.target.value) {
-                          setPageSize(Number(e.target.value));
-                          setPage(1);
-                        }
-                      }}
-                    >
-                      {PAGE_SIZE_OPTIONS.map((n) => (
-                        <option key={n} value={n}>{n}</option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                <div className="pagination-center">
-                  <button className="pagination-nav-btn" disabled={page <= 1} onClick={() => setPage((p) => p - 1)} title="Previous Page">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
-                  </button>
-                  <div className="pagination-current">
-                    Page <strong>{page}</strong> of {totalPages}
-                  </div>
-                  <button className="pagination-nav-btn" disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)} title="Next Page">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
-                  </button>
-                </div>
-
-                <div className="pagination-right">
-                  <span className="pagination-total">
-                    {itemsQuery.data ? (
-                      <><strong>{itemsQuery.data.total.toLocaleString()}</strong> items found</>
-                    ) : (
-                      '...'
-                    )}
-                  </span>
-                </div>
-              </div>
+              <PaginationBar
+                page={page}
+                totalPages={totalPages}
+                pageSize={pageSize}
+                onPageChange={setPage}
+                onPageSizeChange={(size) => {
+                  setPageSize(size);
+                  setPage(1);
+                }}
+                totalCount={itemsQuery.data?.total}
+                totalLabel="items found"
+              />
             </>
             )
           ) : (

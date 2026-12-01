@@ -531,9 +531,11 @@
 
 @media (max-width: 400px) {
   .kpi-row { gap: 8px; }
-  .kpi-card-premium { padding: 12px 10px 12px 0; gap: 8px; }
-  .kpi-icon-glass { width: 32px; height: 32px; border-radius: 8px; }
-  .kpi-icon-glass svg { width: 16px; height: 16px; }
-  .kpi-value-premium { font-size: 18px; }
+  .kpi-card-premium { padding: 10px 8px 10px 0; gap: 6px; }
+  .kpi-accent-bar { width: 3px; }
+  .kpi-icon-glass { width: 28px; height: 28px; border-radius: 7px; }
+  .kpi-icon-glass svg { width: 15px; height: 15px; }
+  .kpi-value-premium { font-size: 17px; }
+  .kpi-label-premium { font-size: 9.5px; }
   .dash-title { font-size: 22px; }
 }

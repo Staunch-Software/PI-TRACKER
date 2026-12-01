@@ -769,6 +769,7 @@ export function PiEntriesTable({
           }
           confirmLabel="Send"
           confirmingLabel="Sending…"
+          variant="primary"
           isConfirming={sendMutation.isPending}
           onConfirm={() => sendMutation.mutate(pendingSend)}
           onCancel={() => setPendingSend(null)}

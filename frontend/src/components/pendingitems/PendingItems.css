@@ -740,6 +740,10 @@ body:has(.pending-items-page) .page-content {
   min-width: 980px;
 }
 
+.pending-items-table.open-po-table {
+  min-width: 1821px;
+}
+
 .pending-items-table th {
   position: sticky;
   top: 0;
@@ -846,9 +850,98 @@ body:has(.pending-items-page) .page-content {
   color: #64748b;
 }
 
-.amount-cell {
+.pending-items-table td.amount-cell {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  text-align: center;
+  padding: 8px 10px;
+  overflow: visible;
+}
+
+.amount-display {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 124px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  white-space: nowrap;
+  box-sizing: border-box;
+}
+
+.amount-currency-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1.3;
+}
+
+.amount-currency-tag.currency-usd {
+  background: #dbeafe;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+}
+
+.amount-currency-tag.currency-eur {
+  background: #ede9fe;
+  color: #6d28d9;
+  border: 1px solid #ddd6fe;
+}
+
+.amount-currency-tag.currency-inr {
+  background: #fef3c7;
+  color: #b45309;
+  border: 1px solid #fde68a;
+}
+
+.amount-currency-tag.currency-other {
+  background: #e0f2fe;
+  color: #0369a1;
+  border: 1px solid #bae6fd;
+}
+
+.amount-value {
+  flex: 1;
+  text-align: right;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.amount-value-po {
+  color: #0f172a;
+}
+
+.amount-value-invoice {
+  color: #047857;
+}
+
+.amount-value-positive {
+  color: #b45309;
+}
+
+.amount-value-zero {
+  color: #15803d;
+  font-weight: 600;
+}
+
+.amount-value-negative {
+  color: #dc2626;
+}
+
+.amount-empty {
+  color: #94a3b8;
+  font-weight: 500;
 }
 
 .dispute-details-cell {

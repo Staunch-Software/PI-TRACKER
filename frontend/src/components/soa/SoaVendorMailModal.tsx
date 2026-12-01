@@ -1,6 +1,7 @@
-import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api, ApiError } from '../../lib/api';
+import { formatPlainEmailBodyHtml } from '../../lib/emailBodyFormat';
 import type { SoaVendorMailPreview, SoaVendorMailSendResult } from '../../shared';
 import '../modals/PendingItemsMailModal.css';
 
@@ -137,6 +138,7 @@ function EmailChipsInput({
 
 export function SoaVendorMailModal({ canonicalDomain, onClose, onSuccess }: Props) {
   const [subject, setSubject] = useState('');
+  const [body, setBody] = useState('');
   const [toEmails, setToEmails] = useState<string[]>([]);
   const [ccEmails, setCcEmails] = useState<string[]>([]);
   const [activeTab, setActiveTab] = useState<'details' | 'preview'>('details');
@@ -151,15 +153,29 @@ export function SoaVendorMailModal({ canonicalDomain, onClose, onSuccess }: Prop
   useEffect(() => {
     if (previewData) {
       setSubject(previewData.subject);
+      setBody(previewData.body ?? '');
       setToEmails(previewData.defaultToEmails);
       setCcEmails(previewData.defaultCcEmails);
     }
   }, [previewData]);
 
+  const isBodyEdited = previewData ? body !== (previewData.body ?? '') : body.trim().length > 0;
+
+  const previewHtml = useMemo(() => {
+    const rawHtml = previewData?.htmlBody ?? '';
+    if (!rawHtml || !isBodyEdited) return rawHtml;
+    const replacement = formatPlainEmailBodyHtml(body);
+    return rawHtml.replace(
+      /<!-- SOA_BODY_START -->[\s\S]*?<!-- SOA_BODY_END -->/,
+      () => `<!-- SOA_BODY_START -->\n${replacement}\n<!-- SOA_BODY_END -->`
+    );
+  }, [previewData?.htmlBody, body, isBodyEdited]);
+
   const sendMutation = useMutation({
     mutationFn: () =>
       api.post<SoaVendorMailSendResult>(`/soa-entries/vendor/${encodeURIComponent(canonicalDomain)}/mail-send`, {
         subject,
+        body: isBodyEdited ? body : null,
         toEmails,
         ccEmails,
       }),
@@ -189,7 +205,7 @@ export function SoaVendorMailModal({ canonicalDomain, onClose, onSuccess }: Prop
                 <span>Send SOA Line Items{previewData ? ` — ${previewData.vendorLabel}` : ''}</span>
               </h2>
               <p className="pending-mail-title-desc">
-                Review recipients and subject, preview the email body, and send with the Excel workbook attached.
+                Review recipients, customize subject &amp; body, preview the email, and send with the Excel workbook attached.
               </p>
             </div>
           </div>
@@ -313,11 +329,39 @@ export function SoaVendorMailModal({ canonicalDomain, onClose, onSuccess }: Prop
                         required
                       />
                     </div>
+
+                    <div className="pending-mail-field-row">
+                      <div className="pending-mail-field-header">
+                        <label className="pending-mail-field-label" htmlFor="soa-mail-body-input">
+                          <span>Body:</span>
+                          <span style={{ color: '#64748B', fontWeight: 400 }}>
+                            (Message shown above the SOA line-items table)
+                          </span>
+                        </label>
+                        {isBodyEdited && previewData?.body !== undefined && (
+                          <button
+                            type="button"
+                            className="pending-mail-action-btn"
+                            onClick={() => setBody(previewData.body ?? '')}
+                          >
+                            Reset Default
+                          </button>
+                        )}
+                      </div>
+                      <textarea
+                        id="soa-mail-body-input"
+                        className="pending-mail-textarea"
+                        value={body}
+                        onChange={(e) => setBody(e.target.value)}
+                        placeholder="Enter email message (optional)…"
+                        rows={4}
+                      />
+                    </div>
                   </div>
                 ) : (
                   <div>
                     <div className="pending-mail-iframe-container">
-                      <iframe title="Email Body Preview" className="pending-mail-iframe" srcDoc={previewData?.htmlBody} sandbox="allow-same-origin" />
+                      <iframe title="Email Body Preview" className="pending-mail-iframe" srcDoc={previewHtml} sandbox="allow-same-origin" />
                     </div>
                   </div>
                 )}

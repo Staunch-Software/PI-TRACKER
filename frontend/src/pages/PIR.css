@@ -382,14 +382,20 @@
   outline-offset: 2px;
 }
 
-.user-activity-modal-panel {
+.modal-panel.user-activity-modal-panel {
   max-width: 920px;
 }
 
-/* Very large screens (e.g. 2560px): make the modal taller so it doesn't look tiny */
+/* Very large screens (e.g. 2560px): widen and heighten modal to fit 4K viewport */
 @media (min-width: 1920px) {
   .modal-panel.user-activity-modal-panel {
     min-height: 70vh;
+  }
+}
+
+@media (min-width: 2560px) {
+  .modal-panel.user-activity-modal-panel {
+    max-width: 1120px;
   }
 }
 
@@ -1309,5 +1315,17 @@
     width: 100%;
     justify-content: center;
     align-self: stretch;
+  }
+}
+
+/* -- Short landscape screens (max-height: 560px) -- */
+@media (max-height: 560px) {
+  .user-activity-toolbar {
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .user-activity-chart-card {
+    padding: 12px 14px;
+    margin-bottom: 12px;
   }
 }

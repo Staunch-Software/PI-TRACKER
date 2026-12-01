@@ -29,6 +29,7 @@ import { Toast } from '../components/common/Toast';
 import { MultiSelectDropdown } from '../components/common/MultiSelectDropdown';
 import { MoreFiltersPopover } from '../components/common/MoreFiltersPopover';
 import { SearchIcon } from '../components/common/SearchIcon';
+import { PaginationBar } from '../components/common/PaginationBar';
 import { ImportWizardModal } from '../components/modals/ImportWizardModal';
 
 import './Tracker.css';
@@ -40,7 +41,6 @@ const STATUS_OPTIONS = Object.values(FollowUpStatus)
   .filter((s) => s !== FollowUpStatus.ADD_NEW_PI)
   .map((s) => ({ value: s, label: FOLLOW_UP_STATUS_LABELS[s] }));
 
-const PAGE_SIZE_OPTIONS = [25, 50, 75, 100, 150, 200];
 const MIN_PAGE_SIZE = 5;
 const MAX_PAGE_SIZE = 1000;
 
@@ -145,7 +145,6 @@ export function TrackerPage() {
   const [filters, setFilters] = useState<TrackerFilters>(DEFAULT_FILTERS);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
-  const [customPageSizeInput, setCustomPageSizeInput] = useState('');
   const [sortBy, setSortBy] = useState<SortColumn | null>(null);
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [isImporting, setIsImporting] = useState(false);
@@ -269,7 +268,6 @@ export function TrackerPage() {
     const clamped = Math.min(MAX_PAGE_SIZE, Math.max(MIN_PAGE_SIZE, Math.round(size)));
     setPageSize(clamped);
     setPage(1);
-    setCustomPageSizeInput('');
     savePageSizeMutation.mutate(clamped);
   }
 
@@ -676,70 +674,17 @@ export function TrackerPage() {
               }}
             />
           </div>
-          <div className="tracker-pagination">
-            {/* LEFT: Page Size Control */}
-            <div className="pagination-left">
-              <span className="pagination-label">Rows per page:</span>
-              <div className="pagination-size-pill">
-                <select
-                  className="pagination-select"
-                  value={PAGE_SIZE_OPTIONS.includes(pageSize) ? pageSize : ''}
-                  onChange={(e) => {
-                    if (e.target.value) applyPageSize(Number(e.target.value));
-                  }}
-                >
-                  {!PAGE_SIZE_OPTIONS.includes(pageSize) && <option value="">{pageSize} (custom)</option>}
-                  {PAGE_SIZE_OPTIONS.map((n) => (
-                    <option key={n} value={n}>{n}</option>
-                  ))}
-                </select>
-                <div className="pagination-custom">
-                  <input
-                    type="number"
-                    placeholder="Custom"
-                    min={MIN_PAGE_SIZE}
-                    max={MAX_PAGE_SIZE}
-                    value={customPageSizeInput}
-                    onChange={(e) => setCustomPageSizeInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && customPageSizeInput) applyPageSize(Number(customPageSizeInput));
-                    }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => customPageSizeInput && applyPageSize(Number(customPageSizeInput))}
-                    disabled={!customPageSizeInput}
-                  >
-                    Set
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* CENTER: Navigation */}
-            <div className="pagination-center">
-              <button className="pagination-nav-btn" disabled={page <= 1} onClick={() => setPage((p) => p - 1)} title="Previous Page">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
-              </button>
-              <div className="pagination-current">
-                Page <strong>{page}</strong> of {totalPages}
-              </div>
-              <button className="pagination-nav-btn" disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)} title="Next Page">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
-              </button>
-            </div>
-
-            {/* RIGHT: Total Info */}
-            <div className="pagination-right">
-              <span className="pagination-total">
-                {entriesQuery.data ? (
-                  <><strong>{entriesQuery.data.total.toLocaleString()}</strong> entries found</>
-                ) : (
-                  '...'
-                )}
-              </span>
-            </div>
-          </div>
+          <PaginationBar
+            page={page}
+            totalPages={totalPages}
+            pageSize={pageSize}
+            onPageChange={setPage}
+            onPageSizeChange={applyPageSize}
+            totalCount={entriesQuery.data?.total}
+            totalLabel="entries found"
+            minPageSize={MIN_PAGE_SIZE}
+            maxPageSize={MAX_PAGE_SIZE}
+          />
         </>
       )}
 

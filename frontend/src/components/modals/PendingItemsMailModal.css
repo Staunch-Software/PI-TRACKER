@@ -61,20 +61,27 @@
   margin: 2px 0 0;
 }
 
-.pending-mail-form {
+.pending-mail-form,
+.modal-panel.pending-mail-modal > form {
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
   min-height: 0;
+  min-width: 0;
+  width: 100%;
   overflow: hidden;
 }
 
 .pending-mail-modal-body {
   padding: 20px 24px;
   overflow-y: auto;
+  overflow-x: hidden;
   overscroll-behavior: contain;
   flex: 1 1 auto;
   min-height: 0;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -83,6 +90,9 @@
 
 .pending-mail-modal-body > * {
   flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 /* Sender & Authentication Card */
@@ -141,12 +151,17 @@
   display: flex;
   flex-direction: column;
   gap: 14px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .pending-mail-field-row {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .pending-mail-field-header {
@@ -188,6 +203,9 @@
   gap: 6px;
   padding: 8px 10px;
   min-height: 46px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
   border: 1px solid #CBD5E1;
   border-radius: 8px;
   background: #FFFFFF;
@@ -354,6 +372,27 @@
   box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
 }
 
+.pending-mail-textarea {
+  width: 100%;
+  min-height: 108px;
+  padding: 10px 12px;
+  border: 1px solid #CBD5E1;
+  border-radius: 8px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: #0F172A;
+  background: #FFFFFF;
+  box-sizing: border-box;
+  resize: vertical;
+  transition: all 0.15s ease;
+}
+
+.pending-mail-textarea:focus {
+  outline: none;
+  border-color: #2563EB;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+}
+
 /* Rich-text (WYSIWYG) body editor — the Purchase team edits formatted text directly, never raw
    HTML tags, so a mis-click can't break the email's markup (see InvoiceDisputeMailModal). */
 .pending-mail-rte {
@@ -421,9 +460,22 @@
   display: flex;
   align-items: center;
   gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.pending-mail-attachment-left > div:not(.pending-mail-attachment-icon) {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-wrap: anywhere;
+}
+
+.pending-mail-attachment-left span[style*="border-radius: 50%"] {
+  flex-shrink: 0;
 }
 
 .pending-mail-attachment-icon {
+  flex: 0 0 36px;
   width: 36px;
   height: 36px;
   border-radius: 8px;
@@ -469,6 +521,10 @@
   border: 1px solid #E2E8F0;
   border-radius: 10px;
   padding: 16px;
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+  box-sizing: border-box;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.02);
 }
 
@@ -655,6 +711,12 @@
     padding: 0 16px;
   }
 
+  .pending-mail-textarea {
+    min-height: 130px;
+    font-size: 15px;
+    padding: 12px 16px;
+  }
+
   .pending-mail-chips-box {
     padding: 10px 14px;
     min-height: 48px;
@@ -676,5 +738,288 @@
   .pending-mail-btn-send {
     padding: 12px 24px;
     font-size: 15px;
+  }
+}
+
+/* ==========================================================================
+   RESPONSIVE MEDIA QUERIES (320px Mobile -> Tablet -> Short Screens)
+   ========================================================================== */
+
+/* ── Tablet & Small Laptop (≤ 1023px) ── */
+@media (max-width: 1023px) {
+  .modal-panel.pending-mail-modal {
+    max-width: 94vw;
+    max-height: 92vh;
+    max-height: 92dvh;
+  }
+
+  .pending-mail-modal-header {
+    padding: 16px 20px;
+    gap: 12px;
+  }
+
+  .pending-mail-header-left,
+  .pending-mail-title-wrap {
+    min-width: 0;
+  }
+
+  .pending-mail-title-wrap h2 {
+    flex-wrap: wrap;
+  }
+
+  .pending-mail-modal-body {
+    padding: 16px 20px;
+  }
+
+  .pending-mail-modal-footer {
+    padding: 14px 20px;
+    gap: 12px;
+  }
+}
+
+/* ── Mobile & Small Tablets (≤ 767px) ── */
+@media (max-width: 767px) {
+  .modal-overlay:has(.pending-mail-modal) {
+    padding: 8px;
+  }
+
+  .modal-panel.pending-mail-modal {
+    max-width: 100%;
+    max-height: calc(100vh - 16px);
+    max-height: calc(100dvh - 16px);
+    border-radius: 12px;
+  }
+
+  .pending-mail-modal-header {
+    padding: 14px 16px;
+    align-items: flex-start;
+  }
+
+  .pending-mail-header-icon {
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+  }
+
+  .pending-mail-title-wrap h2 {
+    font-size: 15px;
+    line-height: 1.3;
+    gap: 6px;
+  }
+
+  .pending-mail-title-desc {
+    font-size: 11.5px;
+    line-height: 1.4;
+  }
+
+  .pending-mail-modal-body {
+    padding: 14px 16px;
+    gap: 12px;
+  }
+
+  .pending-mail-sender-card {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 12px;
+  }
+
+  .pending-mail-sender-info {
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    min-width: 0;
+  }
+
+  .pending-mail-sender-addr {
+    font-size: 12.5px;
+    overflow-wrap: anywhere;
+  }
+
+  .pending-mail-attachment-card {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    padding: 10px 12px;
+    gap: 10px;
+  }
+
+  .pending-mail-attachment-left {
+    flex: 1 1 200px;
+    min-width: 0;
+    align-items: flex-start;
+  }
+
+  .pending-mail-attachment-name {
+    font-size: 12.5px;
+    overflow-wrap: anywhere;
+  }
+
+  .pending-mail-attachment-badge {
+    margin-left: auto;
+  }
+
+  .pending-mail-preview-wrapper {
+    padding: 12px;
+  }
+
+  .pending-mail-preview-top {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .pending-mail-tab-pills {
+    width: 100%;
+  }
+
+  .pending-mail-tab-btn {
+    flex: 1 1 0;
+    text-align: center;
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+
+  .pending-mail-field-header {
+    flex-wrap: wrap;
+    gap: 4px 10px;
+  }
+
+  .pending-mail-field-label {
+    flex-wrap: wrap;
+    font-size: 12px;
+    gap: 4px;
+  }
+
+  .pending-mail-chip {
+    max-width: 100%;
+    min-width: 0;
+    white-space: normal;
+  }
+
+  .pending-mail-chip-text {
+    overflow-wrap: anywhere;
+    line-height: 1.25;
+  }
+
+  .pending-mail-chip-input,
+  .pending-mail-text-input,
+  .pending-mail-textarea {
+    font-size: 16px; /* prevents iOS Safari auto-zoom on focus */
+    min-width: 0;
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .pending-mail-chip-input {
+    flex: 1 1 120px;
+  }
+
+  .pending-mail-iframe-container {
+    height: 260px;
+  }
+
+  .pending-mail-modal-footer {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 12px 16px;
+  }
+
+  .pending-mail-footer-summary {
+    text-align: center;
+    font-size: 12px;
+  }
+
+  .pending-mail-footer-actions {
+    width: 100%;
+    flex-direction: column-reverse;
+    gap: 8px;
+  }
+
+  .pending-mail-footer-actions .btn,
+  .pending-mail-btn-send {
+    width: 100%;
+    justify-content: center;
+    min-height: 40px;
+  }
+}
+
+/* ── Small Phones (≤ 480px) ── */
+@media (max-width: 480px) {
+  .modal-overlay:has(.pending-mail-modal) {
+    padding: 0;
+  }
+
+  .modal-panel.pending-mail-modal {
+    height: 100vh;
+    height: 100dvh;
+    max-height: 100vh;
+    max-height: 100dvh;
+    border-radius: 0;
+  }
+
+  .pending-mail-modal-header {
+    padding: 12px 14px;
+  }
+
+  .pending-mail-header-icon {
+    display: none;
+  }
+
+  .pending-mail-title-wrap h2 {
+    font-size: 14.5px;
+  }
+
+  .pending-mail-modal-body {
+    padding: 12px 14px;
+    gap: 10px;
+  }
+
+  .pending-mail-preview-wrapper {
+    padding: 10px;
+  }
+
+  .pending-mail-chips-box {
+    padding: 6px 8px;
+  }
+
+  .pending-mail-chip-input {
+    flex: 1 1 90px;
+    min-width: 0;
+  }
+
+  .pending-mail-loading-state {
+    padding: 36px 16px;
+  }
+
+  .pending-mail-modal-footer {
+    padding: 10px 14px;
+  }
+}
+
+/* ── Short Landscape Screens (max-height: 560px) ── */
+@media (max-height: 560px) {
+  .modal-overlay:has(.pending-mail-modal) {
+    padding: 6px;
+  }
+
+  .modal-panel.pending-mail-modal {
+    max-height: calc(100vh - 12px);
+    max-height: calc(100dvh - 12px);
+  }
+
+  .pending-mail-modal-header {
+    padding: 10px 14px;
+  }
+
+  .pending-mail-modal-body {
+    padding: 10px 14px;
+    gap: 10px;
+  }
+
+  .pending-mail-iframe-container {
+    height: 180px;
+  }
+
+  .pending-mail-modal-footer {
+    padding: 8px 14px;
   }
 }

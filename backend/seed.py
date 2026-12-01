@@ -29,25 +29,31 @@ VENDORS = [
 ]
 
 ADMIN_EMAIL = os.environ.get("SEED_ADMIN_EMAIL", "admin@ozellar.com")
-ADMIN_PASSWORD = os.environ.get("SEED_ADMIN_PASSWORD", "Admin@123")
 ADMIN_NAME = os.environ.get("SEED_ADMIN_NAME", "Admin")
 
 
 def seed() -> None:
     db = SessionLocal()
     try:
-        admin = db.query(User).filter(User.email == ADMIN_EMAIL).first()
+        admin_email = os.environ.get("SEED_ADMIN_EMAIL", ADMIN_EMAIL)
+        admin_name = os.environ.get("SEED_ADMIN_NAME", ADMIN_NAME)
+        admin = db.query(User).filter(User.email == admin_email).first()
         if admin:
-            admin.full_name = ADMIN_NAME
-            admin.password_hash = hash_password(ADMIN_PASSWORD)
+            created_admin = False
         else:
+            admin_password = os.environ.get("SEED_ADMIN_PASSWORD", "")
+            if len(admin_password) < 8:
+                raise RuntimeError(
+                    "SEED_ADMIN_PASSWORD env var (at least 8 characters) is required to create the initial admin user."
+                )
             admin = User(
-                email=ADMIN_EMAIL,
-                password_hash=hash_password(ADMIN_PASSWORD),
-                full_name=ADMIN_NAME,
+                email=admin_email,
+                password_hash=hash_password(admin_password),
+                full_name=admin_name,
                 role="ADMIN",
             )
             db.add(admin)
+            created_admin = True
         db.flush()
 
         for name in VESSELS:
@@ -59,7 +65,10 @@ def seed() -> None:
                 db.add(Vendor(name=name, created_by=admin.id))
 
         db.commit()
-        print(f"Seed complete. Admin login: {ADMIN_EMAIL} / {ADMIN_PASSWORD}")
+        if created_admin:
+            print(f"Seed complete. Created initial admin user: {admin_email}")
+        else:
+            print(f"Seed complete. Existing admin user left unchanged: {admin_email}")
         print(f"Seeded {len(VESSELS)} vessels and {len(VENDORS)} vendors.")
     except Exception:
         db.rollback()

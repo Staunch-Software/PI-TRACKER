@@ -3,8 +3,9 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { api, ApiError } from '../../lib/api';
 import type { PaginatedResult, VendorActivityEntry } from '../../shared';
 import { SearchIcon } from '../common/SearchIcon';
+import { PaginationBar } from '../common/PaginationBar';
 
-const PAGE_SIZE = 50;
+const DEFAULT_PAGE_SIZE = 50;
 
 type StatusFilter = 'all' | 'active' | 'inactive';
 type SortBy = 'total_pos' | 'vendor_name' | 'latest_po_date';
@@ -41,19 +42,20 @@ export function VendorActivityTable() {
   const [sortBy, setSortBy] = useState<SortBy>('total_pos');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [isExporting, setIsExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
 
   const query = useQuery({
-    queryKey: ['vendor-activity', search, status, sortBy, sortDir, page],
+    queryKey: ['vendor-activity', search, status, sortBy, sortDir, page, pageSize],
     queryFn: () => {
       const params = new URLSearchParams({
         search,
         sort_by: sortBy,
         sort_dir: sortDir,
         page: String(page),
-        page_size: String(PAGE_SIZE),
+        page_size: String(pageSize),
       });
       if (status !== 'all') params.set('status', status);
       return api.get<PaginatedResult<VendorActivityEntry>>(`/vendor-management/activity?${params.toString()}`);
@@ -62,7 +64,7 @@ export function VendorActivityTable() {
   });
 
   const items = query.data?.items ?? [];
-  const totalPages = query.data ? Math.max(1, Math.ceil(query.data.total / PAGE_SIZE)) : 1;
+  const totalPages = query.data ? Math.max(1, Math.ceil(query.data.total / pageSize)) : 1;
 
   function toggleExpanded(vendorCode: string) {
     setExpanded((prev) => ({ ...prev, [vendorCode]: !prev[vendorCode] }));
@@ -179,7 +181,7 @@ export function VendorActivityTable() {
                   </tr>
                 )}
                 {items.map((entry, idx) => {
-                  const rowNumber = (page - 1) * PAGE_SIZE + idx + 1;
+                  const rowNumber = (page - 1) * pageSize + idx + 1;
                   const isExpanded = !!expanded[entry.vendorCode];
                   const DEFAULT_LIMIT = 4;
                   const hasMore = entry.vesselBreakdown.length > DEFAULT_LIMIT;
@@ -268,28 +270,18 @@ export function VendorActivityTable() {
               </tbody>
             </table>
           </div>
-          <div className="tracker-pagination">
-            <div className="pagination-center">
-              <button className="pagination-nav-btn" disabled={page <= 1} onClick={() => setPage((p) => p - 1)} title="Previous Page">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
-              </button>
-              <div className="pagination-current">
-                Page <strong>{page}</strong> of {totalPages}
-              </div>
-              <button className="pagination-nav-btn" disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)} title="Next Page">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
-              </button>
-            </div>
-            <div className="pagination-right">
-              <span className="pagination-total">
-                {query.data ? (
-                  <><strong>{query.data.total.toLocaleString()}</strong> vendors</>
-                ) : (
-                  '...'
-                )}
-              </span>
-            </div>
-          </div>
+          <PaginationBar
+            page={page}
+            totalPages={totalPages}
+            pageSize={pageSize}
+            onPageChange={setPage}
+            onPageSizeChange={(size) => {
+              setPageSize(size);
+              setPage(1);
+            }}
+            totalCount={query.data?.total}
+            totalLabel="vendors"
+          />
         </>
       )}
     </>

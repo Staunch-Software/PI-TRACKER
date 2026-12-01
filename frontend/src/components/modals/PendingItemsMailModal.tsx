@@ -1,6 +1,7 @@
-import { useState, useEffect, type FormEvent, type KeyboardEvent } from 'react';
+import { useState, useEffect, useMemo, type FormEvent, type KeyboardEvent } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api, ApiError } from '../../lib/api';
+import { formatPlainEmailBodyHtml } from '../../lib/emailBodyFormat';
 import type {
   PreviewPendingSummaryEmailResponse,
   SendPendingSummaryEmailResponse,
@@ -138,6 +139,7 @@ function ArrowUpIcon() {
 export function PendingItemsMailModal({ role, stage, critical = false, mode = 'detailed', onClose, onSuccess }: Props) {
   const isDashboard = mode === 'dashboard';
   const [subject, setSubject] = useState('');
+  const [body, setBody] = useState('');
   const [toEmails, setToEmails] = useState<string[]>([]);
   const [toInput, setToInput] = useState('');
   const [ccEmails, setCcEmails] = useState<string[]>([]);
@@ -174,6 +176,7 @@ export function PendingItemsMailModal({ role, stage, critical = false, mode = 'd
   useEffect(() => {
     if (previewData) {
       setSubject(previewData.subject);
+      setBody(previewData.body ?? '');
       setToEmails(previewData.defaultToEmails);
       setCcEmails(
         previewData.defaultCcEmails && previewData.defaultCcEmails.length > 0
@@ -190,6 +193,7 @@ export function PendingItemsMailModal({ role, stage, critical = false, mode = 'd
         stage: isDashboard ? null : stage,
         ...(isDashboard ? {} : critical ? { critical: true } : {}),
         subject,
+        body: body.trim() ? body : null,
         toEmails,
         ccEmails,
       }),
@@ -376,8 +380,16 @@ export function PendingItemsMailModal({ role, stage, critical = false, mode = 'd
           : ['purchase@ozellar.com']
       );
       setSubject(previewData.subject);
+      setBody(previewData.body ?? '');
     }
   }
+
+  const previewHtml = useMemo(() => {
+    const rawHtml = previewData?.htmlBody ?? '';
+    if (!rawHtml) return '';
+    const customBlock = formatPlainEmailBodyHtml(body, true);
+    return rawHtml.replace('<!-- CUSTOM_BODY_SLOT -->', () => customBlock);
+  }, [previewData?.htmlBody, body]);
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -425,8 +437,8 @@ export function PendingItemsMailModal({ role, stage, critical = false, mode = 'd
               </h2>
               <p className="pending-mail-title-desc">
                 {isDashboard
-                  ? 'Review recipient list, customize subject, and preview the generated 5-week trend HTML table and executive Excel attachment.'
-                  : 'Review recipient list, customize subject, and preview the generated 5-week trend HTML summary table and Excel attachment.'}
+                  ? 'Review recipient list, customize subject & body, and preview the generated 5-week trend HTML table and executive Excel attachment.'
+                  : 'Review recipient list, customize subject & body, and preview the generated 5-week trend HTML summary table and Excel attachment.'}
               </p>
             </div>
           </div>
@@ -692,6 +704,35 @@ export function PendingItemsMailModal({ role, stage, critical = false, mode = 'd
                         required
                       />
                     </div>
+
+                    {/* Body */}
+                    <div className="pending-mail-field-row">
+                      <div className="pending-mail-field-header">
+                        <label className="pending-mail-field-label" htmlFor="pending-mail-body-input">
+                          <span>Body:</span>
+                          <span style={{ color: '#64748B', fontWeight: 400 }}>
+                            (Optional message shown at the top above the summary report)
+                          </span>
+                        </label>
+                        {body.trim() && (
+                          <button
+                            type="button"
+                            className="pending-mail-action-btn"
+                            onClick={() => setBody('')}
+                          >
+                            Clear Body
+                          </button>
+                        )}
+                      </div>
+                      <textarea
+                        id="pending-mail-body-input"
+                        className="pending-mail-textarea"
+                        value={body}
+                        onChange={(e) => setBody(e.target.value)}
+                        placeholder="Add an optional message or note to include in the email body…"
+                        rows={4}
+                      />
+                    </div>
                   </div>
                 ) : (
                   <div>
@@ -699,7 +740,7 @@ export function PendingItemsMailModal({ role, stage, critical = false, mode = 'd
                       <iframe
                         title="Email Body Preview"
                         className="pending-mail-iframe"
-                        srcDoc={previewData?.htmlBody}
+                        srcDoc={previewHtml}
                         sandbox="allow-same-origin"
                       />
                     </div>

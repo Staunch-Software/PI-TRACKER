@@ -1,5 +1,6 @@
 from html import escape as _html_escape
 import os
+import re
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
 from io import BytesIO
@@ -1695,6 +1696,35 @@ def _resolve_summary_recipients(
     return (recipients, cc_recipients)
 
 
+def _format_custom_email_body_html(custom_body: str | None, summary_top: bool = False) -> str:
+    """Turns user-entered plain-text body notes into escaped HTML paragraphs."""
+    if not custom_body or not custom_body.strip():
+        return ""
+    raw_paragraphs = re.split(r"\r?\n\s*\r?\n", custom_body.strip())
+    paragraphs: list[str] = []
+    for raw_para in raw_paragraphs:
+        lines = [_html_escape(line, quote=True) for line in raw_para.splitlines() if line.strip()]
+        if lines:
+            paragraphs.append("<br>".join(lines))
+    if not paragraphs:
+        return ""
+
+    if summary_top:
+        inner = "".join(
+            f'<p style="margin:0 0 {0 if idx == len(paragraphs) - 1 else 10}px 0;">{p}</p>'
+            for idx, p in enumerate(paragraphs)
+        )
+        return (
+            '<div style="max-width:960px;margin:0 auto 16px auto;padding:0 4px;'
+            f'font-size:14px;line-height:1.65;color:#0F172A;">{inner}</div>'
+        )
+
+    return "\n".join(
+        f'    <p style="margin:0 0 {16 if idx == len(paragraphs) - 1 else 12}px 0;">{p}</p>'
+        for idx, p in enumerate(paragraphs)
+    )
+
+
 def _build_dashboard_html_summary(
     tsi_groups: list[PendingDashboardOwnerGroup],
     ta_groups: list[PendingDashboardOwnerGroup],
@@ -1705,6 +1735,7 @@ def _build_dashboard_html_summary(
     role_label: str = "ALL",
     filename: str = "Vessel_Manager_Purchaser_Pending_Dashboard_Summary.xlsx",
     attachment_filenames: list[str] | None = None,
+    custom_body: str | None = None,
 ) -> str:
     date_str = datetime.now().strftime("%d %b %Y")
     clean_role = (role_label or "ALL").strip().upper()
@@ -1839,6 +1870,8 @@ def _build_dashboard_html_summary(
         </div>
         """)
 
+    custom_body_block = _format_custom_email_body_html(custom_body, summary_top=True) or "<!-- CUSTOM_BODY_SLOT -->"
+
     body_html = f"""<!DOCTYPE html>
 <html>
 <head>
@@ -1847,6 +1880,7 @@ def _build_dashboard_html_summary(
 <title>{banner_title}</title>
 </head>
 <body style="margin:0;padding:24px 12px;background:#F1F5F9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1E293B;">
+{custom_body_block}
 <div style="max-width:960px;margin:0 auto;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:12px;overflow:hidden;box-shadow:0 4px 12px rgba(15,23,42,0.06);">
 
     <!-- Header Banner -->
@@ -2024,6 +2058,7 @@ def preview_pending_items_dashboard_summary_email(
         role_label=target_role,
         filename=attachment_filename,
         attachment_filenames=attachment_filenames,
+        custom_body=payload.body,
     )
 
     default_to_emails, default_cc_emails = _resolve_summary_recipients(db, target_role)
@@ -2042,6 +2077,7 @@ def preview_pending_items_dashboard_summary_email(
         role=target_role,
         stage=None,
         subject=default_subject,
+        body=payload.body or "",
         from_mailbox=from_mailbox,
         default_to_emails=default_to_emails,
         default_cc_emails=default_cc_emails,
@@ -2138,6 +2174,7 @@ def send_pending_items_dashboard_summary_email(
         role_label=target_role,
         filename=attachment_filename,
         attachment_filenames=attachment_filenames,
+        custom_body=payload.body,
     )
 
     recipients, cc_recipients = _resolve_summary_recipients(
@@ -2240,6 +2277,21 @@ def record_dashboard_weekly_snapshot(
     return {"status": "success", "recorded_week": next_week, "date": str(today)}
 
 
+def _vessel_pr_scope_text(pr_type: str) -> str:
+    if pr_type == "critical":
+        return "are marked as Critical / High Priority and currently pending technical action"
+    return "have been pending for more than 90 days"
+
+
+def _default_vessel_pr_review_body(vessel_name: str, pr_type: str) -> str:
+    scope_text = _vessel_pr_scope_text(pr_type)
+    return (
+        "Dear Captain,\n\n"
+        f"Please be informed that the following purchase requisitions raised for {vessel_name} {scope_text}.\n\n"
+        "We kindly request you to review the listed requisitions and confirm whether any of them are no longer required and can be cancelled:"
+    )
+
+
 def _build_vessel_pr_review_html(
     vessel_name: str,
     pr_type: str,
@@ -2247,6 +2299,7 @@ def _build_vessel_pr_review_html(
     tsi_name: str | None,
     ta_name: str | None,
     filename: str,
+    custom_body: str | None = None,
 ) -> str:
     rows_html = []
     for idx, item in enumerate(items, start=1):
@@ -2287,13 +2340,23 @@ def _build_vessel_pr_review_html(
 
     rows_str = "".join(rows_html)
 
-    if pr_type == "critical":
-        scope_text = "are marked as Critical / High Priority and currently pending technical action"
-    else:
-        scope_text = "have been pending for more than 90 days"
+    scope_text = _vessel_pr_scope_text(pr_type)
 
     safe_vessel = _html_escape(str(vessel_name), quote=True)
     safe_filename = _html_escape(str(filename), quote=True)
+
+    if custom_body is None:
+        intro_html = f"""    <p style="margin:0 0 14px 0;font-size:14px;"><strong>Dear Captain,</strong></p>
+
+    <p style="margin:0 0 12px 0;">
+        Please be informed that the following purchase requisitions raised for <strong>{safe_vessel}</strong> {scope_text}.
+    </p>
+
+    <p style="margin:0 0 16px 0;">
+        We kindly request you to review the listed requisitions and confirm whether any of them are no longer required and can be cancelled:
+    </p>"""
+    else:
+        intro_html = _format_custom_email_body_html(custom_body, summary_top=False)
 
     body_html = f"""<!DOCTYPE html>
 <html>
@@ -2304,15 +2367,9 @@ def _build_vessel_pr_review_html(
 </head>
 <body style="margin:0;padding:20px;background:#FFFFFF;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1E293B;font-size:13.5px;line-height:1.6;">
 
-    <p style="margin:0 0 14px 0;font-size:14px;"><strong>Dear Captain,</strong></p>
-
-    <p style="margin:0 0 12px 0;">
-        Please be informed that the following purchase requisitions raised for <strong>{safe_vessel}</strong> {scope_text}.
-    </p>
-
-    <p style="margin:0 0 16px 0;">
-        We kindly request you to review the listed requisitions and confirm whether any of them are no longer required and can be cancelled:
-    </p>
+    <!-- VESSEL_PR_BODY_START -->
+{intro_html}
+    <!-- VESSEL_PR_BODY_END -->
 
     <table style="width:100%;border-collapse:collapse;border:1px solid #CBD5E1;font-size:11.5px;margin-bottom:16px;" cellpadding="0" cellspacing="0">
         <thead>
@@ -2481,6 +2538,7 @@ def preview_vessel_pr_review_email(
         default_subject = f"{target_vessel} – Review of Pending Requisitions"
         att_filename = f"{clean_v_name}_Requisitions_Review.xlsx"
 
+    default_body = _default_vessel_pr_review_body(target_vessel, pr_type)
     html_body = _build_vessel_pr_review_html(
         vessel_name=target_vessel,
         pr_type=pr_type,
@@ -2488,12 +2546,14 @@ def preview_vessel_pr_review_email(
         tsi_name=tsi_name,
         ta_name=ta_name,
         filename=att_filename,
+        custom_body=payload.body,
     )
 
     return PreviewVesselPrReviewEmailResponse(
         vessel_name=target_vessel,
         pr_type=pr_type,
         subject=default_subject,
+        body=payload.body if payload.body is not None else default_body,
         from_mailbox="data@ozellar.com",
         default_to_emails=sorted(set(to_emails)),
         default_cc_emails=default_cc,
@@ -2587,6 +2647,7 @@ def send_vessel_pr_review_email(
         tsi_name=tsi_name,
         ta_name=ta_name,
         filename=att_filename,
+        custom_body=payload.body,
     )
 
     try:
@@ -4303,6 +4364,7 @@ def _build_pending_items_html_summary(
     filename: str = "report.xlsx",
     stage_label: str | None = None,
     sub_filter: str = "all",
+    custom_body: str | None = None,
 ) -> str:
     date_str = datetime.now().strftime("%d %b %Y")
     clean_role = (role_label or "ALL").strip().upper()
@@ -4490,6 +4552,8 @@ def _build_pending_items_html_summary(
     else:
         attachment_desc = "Full interactive Excel workbook with Vessel Ageing Matrix, ageing bracket breakdowns (Below 30, 30-90, Above 90 Days), and all vessel-wise item details."
 
+    custom_body_block = _format_custom_email_body_html(custom_body, summary_top=True) or "<!-- CUSTOM_BODY_SLOT -->"
+
     body_html = f"""<!DOCTYPE html>
 <html>
 <head>
@@ -4498,6 +4562,7 @@ def _build_pending_items_html_summary(
 <title>{_html_escape(banner_title, quote=True)}</title>
 </head>
 <body style="margin:0;padding:24px 12px;background:#F1F5F9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1E293B;">
+{custom_body_block}
 <div style="max-width:960px;margin:0 auto;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:12px;overflow:hidden;box-shadow:0 4px 12px rgba(15,23,42,0.06);">
 
     <!-- Header Banner -->
@@ -4651,6 +4716,7 @@ def _prepare_stage_summary_email_context(
         filename=attachment_filename,
         stage_label=stage_clean,
         sub_filter=sub_filter,
+        custom_body=payload.body,
     )
 
     return {
@@ -4676,6 +4742,7 @@ def preview_pending_items_summary_email(
         role=ctx["target_role"],
         stage=ctx["stage_clean"],
         subject=ctx["default_subject"],
+        body=payload.body or "",
         from_mailbox="data@ozellar.com",
         default_to_emails=default_to_emails,
         default_cc_emails=default_cc_emails,

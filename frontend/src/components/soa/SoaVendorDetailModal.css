@@ -1,0 +1,304 @@
+/* ==========================================================================
+   SOA VENDOR DETAIL MODAL — Action Bar, Summary Strip & Full-Row Table UI
+   ========================================================================== */
+
+.soa-modal-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.soa-modal-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.16s ease;
+}
+
+.soa-modal-action-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.soa-modal-action-btn.download {
+  background: #ecfdf5;
+  color: #047857;
+  border: 1px solid #a7f3d0;
+}
+
+.soa-modal-action-btn.download:hover:not(:disabled) {
+  background: #d1fae5;
+  border-color: #6ee7b7;
+  transform: translateY(-1px);
+  box-shadow: 0 2px 6px rgba(4, 120, 87, 0.14);
+}
+
+.soa-modal-action-btn.mail {
+  background: linear-gradient(135deg, #0f4c81 0%, #1d4ed8 100%);
+  color: #ffffff;
+  border: 1px solid transparent;
+  box-shadow: 0 2px 8px rgba(15, 76, 129, 0.24);
+}
+
+.soa-modal-action-btn.mail:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(29, 78, 216, 0.32);
+}
+
+/* Summary strip below modal header */
+.soa-detail-summary-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 12px 32px;
+  background: #f8fafc;
+  border-bottom: 1px solid #e2e8f0;
+  flex-shrink: 0;
+}
+
+.soa-detail-summary-left,
+.soa-detail-summary-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.soa-detail-summary-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #64748b;
+  margin-right: 2px;
+}
+
+.soa-detail-total-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+.soa-detail-total-chip strong {
+  color: #0f172a;
+  font-weight: 700;
+}
+
+.soa-detail-match-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.soa-detail-match-pill.matched {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.soa-detail-match-pill.triage {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+/* Feedback banner inside modal */
+.soa-detail-feedback {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 32px;
+  font-size: 13px;
+  font-weight: 500;
+  border-bottom: 1px solid #e2e8f0;
+  flex-shrink: 0;
+}
+
+.soa-detail-feedback.error {
+  background: #fef2f2;
+  color: #991b1b;
+}
+
+.soa-detail-feedback.success {
+  background: #f0fdf4;
+  color: #166534;
+}
+
+/* Full-row Table UI inside modal */
+.soa-detail-table {
+  table-layout: fixed;
+  width: 100%;
+  min-width: 1280px;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.soa-modal-body .soa-detail-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  background: #f1f5f9;
+  color: #475569;
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 12px 14px;
+  border-bottom: 1px solid #cbd5e1;
+}
+
+.soa-modal-body .soa-detail-table thead th.soa-col-num,
+.soa-modal-body .soa-detail-table tbody td.soa-col-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.soa-modal-body .soa-detail-table thead th.soa-col-center,
+.soa-modal-body .soa-detail-table tbody td.soa-col-center {
+  text-align: center;
+}
+
+.soa-detail-table tbody tr.soa-detail-row td {
+  padding: 13px 14px;
+  border-bottom: 1px solid #f1f5f9;
+  font-size: 13px;
+  vertical-align: middle;
+  transition: background-color 0.12s ease;
+}
+
+.soa-detail-table tbody tr.soa-detail-row:nth-child(even) td {
+  background: #fafbfc;
+}
+
+.soa-detail-table tbody tr.soa-detail-row:hover td {
+  background: #f0f9ff;
+}
+
+.soa-detail-invoice-no {
+  font-weight: 700;
+  color: #1e40af;
+  font-size: 13px;
+}
+
+.soa-detail-vessel {
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.soa-detail-date {
+  color: #475569;
+}
+
+.soa-detail-amount {
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.soa-detail-remaining {
+  font-weight: 700;
+  color: #b45309;
+}
+
+.soa-detail-remaining.settled {
+  color: #15803d;
+  font-weight: 600;
+}
+
+.soa-detail-currency-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 38px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.soa-detail-currency-tag.currency-usd {
+  background: #dbeafe;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+}
+
+.soa-detail-currency-tag.currency-eur {
+  background: #ede9fe;
+  color: #6d28d9;
+  border: 1px solid #ddd6fe;
+}
+
+.soa-detail-currency-tag.currency-inr {
+  background: #fef3c7;
+  color: #b45309;
+  border: 1px solid #fde68a;
+}
+
+.soa-detail-currency-tag.currency-other {
+  background: #e0f2fe;
+  color: #0369a1;
+  border: 1px solid #bae6fd;
+}
+
+@media (max-width: 767px) {
+  .soa-modal-header {
+    flex-wrap: wrap !important;
+  }
+
+  .soa-modal-header-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .soa-modal-action-btn {
+    flex: 1 1 auto;
+    justify-content: center;
+    height: 38px;
+    padding: 0 12px;
+    font-size: 12.5px;
+  }
+
+  .soa-detail-summary-strip,
+  .soa-detail-feedback {
+    padding-left: 18px;
+    padding-right: 18px;
+  }
+}
+
+@media (min-width: 2560px) {
+  .soa-detail-summary-strip,
+  .soa-detail-feedback {
+    padding-left: 40px;
+    padding-right: 40px;
+  }
+
+  .soa-modal-action-btn {
+    height: 42px;
+    padding: 0 18px;
+    font-size: 14.5px;
+  }
+
+  .soa-detail-table tbody tr.soa-detail-row td {
+    padding: 16px 18px;
+    font-size: 14.5px;
+  }
+}

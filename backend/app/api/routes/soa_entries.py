@@ -1,4 +1,5 @@
 import io
+import re
 from collections import Counter
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
@@ -527,7 +528,29 @@ def _build_vendor_line_items_workbook(vendor_label: str, rows: list):
     return wb
 
 
-def _build_vendor_line_items_html(vendor_label: str, rows: list) -> str:
+def _default_vendor_mail_body(vendor_label: str) -> str:
+    return (
+        "Dear Team,\n\n"
+        f"Please process the below Statement of Account line items for {vendor_label}."
+    )
+
+
+def _format_soa_custom_body_html(custom_body: str | None) -> str:
+    if not custom_body or not custom_body.strip():
+        return ""
+    raw_paragraphs = re.split(r"\r?\n\s*\r?\n", custom_body.strip())
+    paragraphs: list[str] = []
+    for raw_para in raw_paragraphs:
+        lines = [html_escape(line, quote=True) for line in raw_para.splitlines() if line.strip()]
+        if lines:
+            paragraphs.append("<br>".join(lines))
+    return "\n".join(
+        f'      <p style="margin:0 0 {12 if idx == len(paragraphs) - 1 else 10}px 0;">{p}</p>'
+        for idx, p in enumerate(paragraphs)
+    )
+
+
+def _build_vendor_line_items_html(vendor_label: str, rows: list, custom_body: str | None = None) -> str:
     row_html = "".join(
         f"""
         <tr>
@@ -544,10 +567,19 @@ def _build_vendor_line_items_html(vendor_label: str, rows: list) -> str:
         for r in rows
     )
 
+    if custom_body is None:
+        intro_html = (
+            "      <p>Dear Team,</p>\n"
+            f"      <p>Please process the below Statement of Account line items for <strong>{html_escape(vendor_label)}</strong>.</p>"
+        )
+    else:
+        intro_html = _format_soa_custom_body_html(custom_body)
+
     return f"""
     <div style="font-family:Arial,Helvetica,sans-serif;color:#1E293B;">
-      <p>Hello,</p>
-      <p>Please process the below Statement of Account line items for <strong>{html_escape(vendor_label)}</strong>.</p>
+      <!-- SOA_BODY_START -->
+{intro_html}
+      <!-- SOA_BODY_END -->
       <table style="border-collapse:collapse;margin-top:12px;width:100%;">
         <thead>
           <tr style="background:#1E3A5F;color:#FFFFFF;">
@@ -605,7 +637,8 @@ def preview_vendor_mail(
 
     return {
         "vendor_label": vendor_label,
-        "subject": f"SOA Line Items — {vendor_label} — Please Process",
+        "subject": f"SOA Line Items — {vendor_label}",
+        "body": _default_vendor_mail_body(vendor_label),
         "from_mailbox": "data@ozellar.com",
         "default_to_emails": [],
         "default_cc_emails": [],
@@ -640,14 +673,14 @@ def send_vendor_mail(
     wb.save(buf)
     buf.seek(0)
     attachment_filename = _vendor_attachment_filename(vendor_label)
-    subject = payload.subject.strip() or f"SOA Line Items — {vendor_label} — Please Process"
+    subject = payload.subject.strip() or f"SOA Line Items — {vendor_label}"
     from_mailbox = "data@ozellar.com"
 
     try:
         send_mail(
             to_emails=recipients,
             subject=subject,
-            html_body=_build_vendor_line_items_html(vendor_label, rows),
+            html_body=_build_vendor_line_items_html(vendor_label, rows, custom_body=payload.body),
             from_mailbox=from_mailbox,
             cc_emails=cc_recipients,
             attachments=[

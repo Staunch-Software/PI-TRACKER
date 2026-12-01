@@ -55,12 +55,12 @@ Stack: **React (Vite) frontend** + **Python FastAPI/Uvicorn backend** + **Postgr
 
    ```
    cd backend
+   $env:SEED_ADMIN_PASSWORD="<strong-initial-password>"   # required only when creating the initial admin
    .venv\Scripts\python.exe seed.py
    ```
 
-   The seed script prints the admin login it created (default `admin@ozellar.com` /
-   `ChangeMe123!` unless overridden via `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` env vars).
-   Change this password after first login.
+   Override `SEED_ADMIN_EMAIL` / `SEED_ADMIN_NAME` if needed; re-running `seed.py`
+   leaves an existing admin account's password unchanged.
 
 ## Running locally
 
