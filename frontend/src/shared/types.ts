@@ -638,10 +638,10 @@ export interface SoaLineItem {
   matchedEntryId: string | null;
   matchedAt: string | null;
 
-  // Who needs to act next on the matched SmartPAL invoice right now (or who disputed it) — see
-  // backend's _attach_action_details. Null whenever the match isn't a SmartPAL invoice or the
-  // vessel has no known TSI/TA in-charge.
-  actionOwnerRole: 'TSI' | 'TA' | 'DISPUTED' | 'AMNS_INTERNAL' | 'COMPLETED' | null;
+  // Who needs to act next right now (or who disputed it) — see backend's _attach_action_details.
+  // 'PIR' always carries actionOwnerName 'Preeti'. Null whenever the match isn't SmartPAL/PIR, or
+  // a SmartPAL match's vessel has no known TSI/TA in-charge.
+  actionOwnerRole: 'TSI' | 'TA' | 'PIR' | 'DISPUTED' | 'AMNS_INTERNAL' | 'COMPLETED' | null;
   actionOwnerName: string | null;
   disputedBy: string | null;
   disputedAt: string | null;
@@ -1159,4 +1159,11 @@ export interface SyncPoItemsResponse {
   addAmounts: number;
   errors: number;
   message?: string | null;
+}
+
+export interface DirectoryUser {
+  displayName: string | null;
+  mail: string | null;
+  userPrincipalName: string | null;
+  jobTitle: string | null;
 }

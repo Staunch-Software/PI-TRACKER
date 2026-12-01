@@ -123,9 +123,10 @@ def _attach_action_details(rows: list, db: Session) -> list[dict]:
     """Enriches each SOA line item row with who needs to act next right now (or who disputed it),
     reusing the exact TSI/TA ownership rules api/routes/pending_items.py applies to its Invoice
     stage (see app/services/vessel_owners.py) so the SOA vendor detail modal never disagrees with
-    Pending Items about whose turn it is. Only possible when the row's current match is a
-    SmartPAL invoice — a PIR/INVOICE_MAIL/NONE match, or a vessel with no known TSI/TA in-charge,
-    leaves these fields null."""
+    Pending Items about whose turn it is. A PIR match always goes to Preeti, who clears every PIR
+    regardless of vessel (confirmed with the user — not a per-vessel TSI/TA handoff like SmartPAL).
+    An INVOICE_MAIL/NONE match, or a vessel with no known TSI/TA in-charge, leaves these fields
+    null."""
     out = [dict(row) for row in rows]
     _fill_vessel_from_match(out, db)
 
@@ -143,6 +144,11 @@ def _attach_action_details(rows: list, db: Session) -> list[dict]:
         row["disputed_by"] = None
         row["disputed_at"] = None
         row["disputed_remarks"] = None
+
+        if row["match_source"] == "PIR":
+            row["action_owner_role"] = "PIR"
+            row["action_owner_name"] = "Preeti"
+            continue
 
         entry = entries_by_id.get(row["matched_entry_id"]) if row["match_source"] == "SMARTPAL" else None
         if entry is None:
@@ -577,6 +583,9 @@ def _action_detail_text(row: dict) -> str:
     if role in ("TSI", "TA"):
         name = row.get("action_owner_name") or "—"
         return f"Pending with {vessel_owners.ROLE_DISPLAY_NAMES[role]} ({name})"
+    if role == "PIR":
+        name = row.get("action_owner_name") or "—"
+        return f"Pending with PIR ({name})"
     if role == "AMNS_INTERNAL":
         return "With AMNS internal approver"
     if role == "COMPLETED":

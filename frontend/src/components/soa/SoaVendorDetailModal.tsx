@@ -66,6 +66,13 @@ function renderActionDetail(item: SoaLineItem) {
           <span className="soa-action-detail-secondary">{item.actionOwnerName}</span>
         </div>
       );
+    case 'PIR':
+      return (
+        <div className="soa-action-detail">
+          <span className="soa-action-detail-primary">Pending with PIR</span>
+          <span className="soa-action-detail-secondary">{item.actionOwnerName}</span>
+        </div>
+      );
     case 'AMNS_INTERNAL':
       return <span className="soa-action-detail-primary">With AMNS internal approver</span>;
     case 'COMPLETED':
