@@ -202,28 +202,28 @@ export function SoaVendorDetailModal({ vendorLabel, canonicalDomain, items, onCl
         )}
 
         <div className="modal-body soa-modal-body">
-          <div className="pir-table-scroll" style={{ border: 'none', borderRadius: 0 }}>
-            <table className="data-table soa-detail-table" style={{ margin: 0 }}>
+          <div className="soa-detail-scroll">
+            <table className="soa-detail-table">
               <colgroup>
-                <col style={{ width: 180 }} />
-                <col style={{ width: 175 }} />
+                <col style={{ width: 165 }} />
+                <col style={{ width: 160 }} />
+                <col style={{ width: 115 }} />
                 <col style={{ width: 125 }} />
-                <col style={{ width: 130 }} />
-                <col style={{ width: 130 }} />
-                <col style={{ width: 95 }} />
-                <col style={{ width: 215 }} />
-                <col style={{ width: 230 }} />
+                <col style={{ width: 125 }} />
+                <col style={{ width: 90 }} />
+                <col style={{ width: 185 }} />
+                <col style={{ width: 195 }} />
               </colgroup>
               <thead>
                 <tr>
-                  <th style={{ paddingLeft: '32px' }}>Invoice No.</th>
+                  <th>Invoice No.</th>
                   <th>Vessel</th>
                   <th>Invoice Date</th>
                   <th className="soa-col-num">Amount</th>
                   <th className="soa-col-num">Remaining</th>
                   <th className="soa-col-center">Currency</th>
-                  <th style={{ whiteSpace: 'nowrap' }}>Match Status</th>
-                  <th style={{ paddingRight: '32px' }}>Action / Dispute</th>
+                  <th>Match Status</th>
+                  <th>Action / Dispute</th>
                 </tr>
               </thead>
               <tbody>
@@ -232,7 +232,7 @@ export function SoaVendorDetailModal({ vendorLabel, canonicalDomain, items, onCl
                   const isSettled = item.remainingAmount !== null && item.remainingAmount !== undefined && remVal <= 0;
                   return (
                     <tr key={item.id} className="soa-detail-row">
-                      <td style={{ paddingLeft: '32px' }} className="soa-detail-invoice-no">
+                      <td className="soa-detail-invoice-no">
                         {item.invoiceNumber}
                       </td>
                       <td className="soa-detail-vessel">
@@ -249,13 +249,13 @@ export function SoaVendorDetailModal({ vendorLabel, canonicalDomain, items, onCl
                             {item.currency.trim().toUpperCase()}
                           </span>
                         ) : (
-                          '—'
+                          <span className="soa-detail-muted-dash">—</span>
                         )}
                       </td>
-                      <td style={{ whiteSpace: 'nowrap', overflow: 'visible', textOverflow: 'clip' }}>
+                      <td className="soa-detail-status-cell">
                         <SoaMatchBadge matchSource={item.matchSource} matchStatusLabel={item.matchStatusLabel} />
                       </td>
-                      <td style={{ paddingRight: '32px', whiteSpace: 'normal' }}>
+                      <td className="soa-detail-action-cell">
                         {renderActionDetail(item)}
                       </td>
                     </tr>

@@ -144,15 +144,56 @@
 }
 
 /* Full-row Table UI inside modal */
+.soa-detail-scroll {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.soa-detail-scroll::-webkit-scrollbar {
+  height: 7px;
+  width: 7px;
+}
+
+.soa-detail-scroll::-webkit-scrollbar-track {
+  background: #f8fafc;
+}
+
+.soa-detail-scroll::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 4px;
+}
+
+.soa-detail-scroll::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
 .soa-detail-table {
   table-layout: fixed;
   width: 100%;
-  min-width: 1280px;
+  min-width: 1120px;
   border-collapse: separate;
   border-spacing: 0;
+  margin: 0;
 }
 
-.soa-modal-body .soa-detail-table thead th {
+.soa-detail-table th,
+.soa-detail-table td {
+  box-sizing: border-box;
+  text-align: left;
+  padding: 12px 14px;
+}
+
+.soa-detail-table th:first-child,
+.soa-detail-table td:first-child {
+  padding-left: 32px;
+}
+
+.soa-detail-table th:last-child,
+.soa-detail-table td:last-child {
+  padding-right: 32px;
+}
+
+.soa-detail-table thead th {
   position: sticky;
   top: 0;
   z-index: 4;
@@ -162,27 +203,36 @@
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  padding: 12px 14px;
   border-bottom: 1px solid #cbd5e1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.soa-modal-body .soa-detail-table thead th.soa-col-num,
-.soa-modal-body .soa-detail-table tbody td.soa-col-num {
+.soa-detail-table thead th.soa-col-num,
+.soa-detail-table tbody td.soa-col-num {
   text-align: right;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
-.soa-modal-body .soa-detail-table thead th.soa-col-center,
-.soa-modal-body .soa-detail-table tbody td.soa-col-center {
+.soa-detail-table thead th.soa-col-center,
+.soa-detail-table tbody td.soa-col-center {
   text-align: center;
+  white-space: nowrap;
 }
 
 .soa-detail-table tbody tr.soa-detail-row td {
-  padding: 13px 14px;
+  padding-top: 13px;
+  padding-bottom: 13px;
   border-bottom: 1px solid #f1f5f9;
   font-size: 13px;
   vertical-align: middle;
   transition: background-color 0.12s ease;
+}
+
+.soa-detail-table tbody tr.soa-detail-row:last-child td {
+  border-bottom: none;
 }
 
 .soa-detail-table tbody tr.soa-detail-row:nth-child(even) td {
@@ -197,15 +247,20 @@
   font-weight: 700;
   color: #1e40af;
   font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .soa-detail-vessel {
   font-weight: 600;
   color: #0f172a;
+  overflow-wrap: anywhere;
 }
 
 .soa-detail-date {
   color: #475569;
+  white-space: nowrap;
 }
 
 .soa-detail-amount {
@@ -221,6 +276,20 @@
 .soa-detail-remaining.settled {
   color: #15803d;
   font-weight: 600;
+}
+
+.soa-detail-muted-dash {
+  color: #94a3b8;
+}
+
+.soa-detail-status-cell {
+  white-space: nowrap;
+}
+
+.soa-detail-action-cell {
+  white-space: normal;
+  color: #475569;
+  line-height: 1.4;
 }
 
 .soa-detail-currency-tag {
@@ -282,6 +351,41 @@
     padding-left: 18px;
     padding-right: 18px;
   }
+
+  .soa-detail-table th:first-child,
+  .soa-detail-table td:first-child {
+    padding-left: 18px;
+  }
+
+  .soa-detail-table th:last-child,
+  .soa-detail-table td:last-child {
+    padding-right: 18px;
+  }
+
+  .soa-detail-table th,
+  .soa-detail-table tbody tr.soa-detail-row td {
+    padding-top: 10px;
+    padding-bottom: 10px;
+    font-size: 12.5px;
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1023px) {
+  .soa-detail-summary-strip,
+  .soa-detail-feedback {
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+
+  .soa-detail-table th:first-child,
+  .soa-detail-table td:first-child {
+    padding-left: 24px;
+  }
+
+  .soa-detail-table th:last-child,
+  .soa-detail-table td:last-child {
+    padding-right: 24px;
+  }
 }
 
 @media (min-width: 2560px) {
@@ -297,8 +401,20 @@
     font-size: 14.5px;
   }
 
+  .soa-detail-table th,
   .soa-detail-table tbody tr.soa-detail-row td {
-    padding: 16px 18px;
+    padding-top: 16px;
+    padding-bottom: 16px;
     font-size: 14.5px;
+  }
+
+  .soa-detail-table th:first-child,
+  .soa-detail-table td:first-child {
+    padding-left: 40px;
+  }
+
+  .soa-detail-table th:last-child,
+  .soa-detail-table td:last-child {
+    padding-right: 40px;
   }
 }
