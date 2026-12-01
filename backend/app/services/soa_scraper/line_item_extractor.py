@@ -37,8 +37,10 @@ _HEADER_KEYWORDS: dict[str, list[str]] = {
                         "voucher", "bill no", "document no"],
     "invoice_date": ["invoice date", "inv date", "bill date", "document date", "date"],
     # "total" (the same ledger export's "Total (FCY)" column — confirmed live) covers a vendor
-    # that labels the original amount with no "amount"/"invoice amount" wording at all.
-    "amount": ["invoice amount", "gross amount", "total amount", "total", "amount", "value", "debit"],
+    # that labels the original amount with no "amount"/"invoice amount" wording at all. "ammount"
+    # (Bhagwan Engineering Works' own export — confirmed live 2026-12-01, a real double-M typo in
+    # their own template) doesn't contain "amount" as a substring, so it needs its own entry.
+    "amount": ["invoice amount", "gross amount", "total amount", "total", "amount", "ammount", "value", "debit"],
     # "remaining amount"/"remaining" must come before the bare "amount" keyword wins by accident
     # (checked in _FIELD_ORDER, not list order, but still: without this, a "Remaining Amount"
     # header only matches on the substring "amount" and collides with a real Amount column —
@@ -259,6 +261,26 @@ def _looks_like_repeated_header(row: list[str], column_map: dict[int, str]) -> b
     return "invoice_number" in fields_found and bool(fields_found & _MIN_HEADER_COLUMNS_FOR_AMOUNT)
 
 
+def _looks_like_blank_trailer_row(row: list[str], column_map: dict[int, str]) -> bool:
+    """True when BOTH the invoice_number column's own cell AND every amount/remaining_amount
+    column's own cell are blank at their directly-mapped positions — confirmed live 2026-12-01 on
+    a vendor whose Excel export ends each customer's block with a row carrying only the Customer
+    No/Name (everything else blank), which _row_value's column-alignment fallback (meant for
+    Den-Jet's consistently-offset invoice-number column — see that function's docstring) would
+    otherwise "fill in" by reaching further left into the Customer No cell, manufacturing a
+    garbage line item with a real-looking invoice number but every other field null. Checked
+    against the row's OWN direct column (never the fallback-resolved value) so a genuine
+    Den-Jet-style row — where invoice_number is offset but amount lines up directly — is
+    unaffected: that row still has a populated amount cell at its own position."""
+    inv_col = next((c for c, f in column_map.items() if f == "invoice_number"), None)
+    amount_cols = [c for c, f in column_map.items() if f in _MIN_HEADER_COLUMNS_FOR_AMOUNT]
+    if inv_col is None or not amount_cols:
+        return False
+    inv_blank = inv_col >= len(row) or not row[inv_col].strip()
+    amounts_blank = all(c >= len(row) or not row[c].strip() for c in amount_cols)
+    return inv_blank and amounts_blank
+
+
 def extract_line_items(tables: list[Table], known_vessel_names: list[str]) -> list[ExtractedLineItem]:
     # Normalized name -> canonical DB spelling, so a match is always reported in the fleet's own
     # casing regardless of how a vendor's source text happened to write it.
@@ -282,6 +304,8 @@ def extract_line_items(tables: list[Table], known_vessel_names: list[str]) -> li
             if any(_TOTALS_ROW_RE.match(cell or "") for cell in row):
                 continue
             if _looks_like_repeated_header(row, column_map):
+                continue
+            if _looks_like_blank_trailer_row(row, column_map):
                 continue
 
             claimed: set[int] = set()

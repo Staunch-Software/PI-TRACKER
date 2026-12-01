@@ -58,6 +58,16 @@ def html_tables(html: str) -> list[Table]:
 
         rows = []
         for tr in tag.find_all("tr"):
+            # find_all("tr") is recursive, so a <table> nested inside one of THIS table's cells
+            # (a common email-HTML layout trick — confirmed live 2026-12-01 on a vendor whose SOA
+            # wraps its real table in an outer layout <table>) would otherwise have its rows
+            # counted TWICE: once (correctly) when the outer find_all("table") loop reaches the
+            # inner table as its own element, and again here, duplicated into the OUTER table's
+            # own `rows` list alongside a garbage row whose single <td> flattens the entire nested
+            # table's text into one cell. Skip any <tr> whose nearest ancestor <table> isn't this
+            # exact tag — it belongs to a nested table, which gets its own Table object already.
+            if tr.find_parent("table") is not tag:
+                continue
             cells = tr.find_all(["td", "th"])
             if cells:
                 rows.append([_cell_text(c) for c in cells])
