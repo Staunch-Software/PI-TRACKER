@@ -153,7 +153,7 @@ def list_soa_entries(
     db: Session = Depends(get_db),
     _: User = Depends(require_module_access("soa")),
     search: str | None = Query(default=None),
-    match_source: str | None = Query(default=None, description="SMARTPAL | PIR | INVOICE_MAIL | NONE | ALL"),
+    match_source: str | None = Query(default=None, description="SMARTPAL | PIR | INVOICE_MAIL | LOCAL_INVOICE | NONE | ALL"),
     vessel_id: str | None = Query(default=None),
     sort_by: str | None = Query(default=None),
     sort_dir: str = Query(default="desc", pattern="^(asc|desc)$"),
@@ -217,6 +217,7 @@ def get_soa_kpis(db: Session = Depends(get_db), _: User = Depends(require_module
             "smartpal": source_counts.get("SMARTPAL", 0),
             "pir": source_counts.get("PIR", 0),
             "invoice_mail": source_counts.get("INVOICE_MAIL", 0),
+            "local_invoice": source_counts.get("LOCAL_INVOICE", 0),
             "none_": source_counts.get("NONE", 0),
         },
         "needs_triage_count": source_counts.get("NONE", 0),
@@ -386,9 +387,10 @@ async def check_payment_status(
     __: User = Depends(require_module_access("soa")),
 ) -> dict:
     """Cross-checks the daily SAP "Payment Status" export (invoices already paid, per Finance) —
-    NOT a vendor SOA — against our own records (SmartPAL, PIR, invoice-mail, and PI Tracker), so a
-    payment Finance made with nothing on our side surfaces for follow-up. doc_ref is used as the
-    invoice number (confirmed with the user — not a SAP-internal id in this export's convention);
+    NOT a vendor SOA — against our own records (SmartPAL, PIR, invoice-mail, Local Invoice
+    Approval, and PI Tracker), so a payment Finance made with nothing on our side surfaces for
+    follow-up. doc_ref is used as the invoice number (confirmed with the user — not a SAP-internal
+    id in this export's convention);
     when that doesn't match anything exactly, the same vendor+amount+date fallback match.py already
     uses for SOA line items applies here too. Purely a report: nothing is persisted."""
     filename = (file.filename or "").lower()

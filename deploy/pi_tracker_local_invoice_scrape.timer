@@ -1,0 +1,15 @@
+# Staggered 30 minutes after pi_tracker_vendor_master_scrape.timer (08:00/20:00) — all SmartPAL
+# scrapers share one SmartPAL account login, and running two concurrently can kick out each
+# other's session (see that timer's own comment), so each gets its own slot. This scraper's row
+# count is tiny (confirmed live 2026-12-01: ~16 rows total), so a 30-minute buffer is generous.
+
+[Unit]
+Description=Run PI Follow-up Tracker Local Invoice Approval scrape twice daily
+
+[Timer]
+OnCalendar=*-*-* 08:30:00
+OnCalendar=*-*-* 20:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

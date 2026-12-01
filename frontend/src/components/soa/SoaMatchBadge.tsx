@@ -4,6 +4,7 @@ const MATCH_SOURCE_COLORS: Record<SoaMatchSource, { bg: string; color: string }>
   [SoaMatchSource.SMARTPAL]: { bg: 'var(--color-info-bg)', color: 'var(--color-info)' },
   [SoaMatchSource.PIR]: { bg: 'var(--color-warning-bg)', color: 'var(--color-warning)' },
   [SoaMatchSource.INVOICE_MAIL]: { bg: 'var(--color-neutral-bg)', color: 'var(--color-neutral)' },
+  [SoaMatchSource.LOCAL_INVOICE]: { bg: 'var(--color-success-bg)', color: 'var(--color-success)' },
   [SoaMatchSource.NONE]: { bg: 'var(--color-danger-bg)', color: 'var(--color-danger)' },
 };
 

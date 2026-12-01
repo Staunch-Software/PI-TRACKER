@@ -56,6 +56,7 @@ class SoaMatchSourceCounts(CamelModel):
     smartpal: int
     pir: int
     invoice_mail: int
+    local_invoice: int
     # "none" collides with the Python builtin — explicit alias, same pattern as
     # PirDepartmentCounts.all_ (see pir_entry.py).
     none_: int = Field(alias="none")
@@ -90,7 +91,7 @@ class PaymentStatusRow(CamelModel):
     currency: str | None
     doc_date: date | None
     found: bool
-    match_source: str  # SMARTPAL | PIR | INVOICE_MAIL | PI_TRACKER | NONE
+    match_source: str  # SMARTPAL | PIR | INVOICE_MAIL | LOCAL_INVOICE | PI_TRACKER | NONE
     match_status_label: str | None
 
 

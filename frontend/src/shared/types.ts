@@ -664,6 +664,7 @@ export interface SoaMatchSourceCounts {
   smartpal: number;
   pir: number;
   invoiceMail: number;
+  localInvoice: number;
   none: number;
 }
 

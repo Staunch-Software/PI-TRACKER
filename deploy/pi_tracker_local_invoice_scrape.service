@@ -1,0 +1,22 @@
+# Shares the SmartPAL login session with pir_scraper (same auth.json) — mirrors the naming/paths
+# of the other scrapers already running on production. Scrapes SmartPAL's "Local Invoice
+# Approval" page (invoices registered without a PO) and feeds it into SOA reconciliation matching
+# as a new source — see app/services/local_invoice_scraper/scraper.py.
+#
+# Install:
+#   sudo cp deploy/pi_tracker_local_invoice_scrape.service /etc/systemd/system/
+#   sudo cp deploy/pi_tracker_local_invoice_scrape.timer /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now pi_tracker_local_invoice_scrape.timer
+
+[Unit]
+Description=PI Follow-up Tracker - Local Invoice Approval scrape (SmartPAL)
+After=network.target
+
+[Service]
+Type=oneshot
+User=Deployer
+Group=www-data
+WorkingDirectory=/opt/pi_tracker/current/backend
+EnvironmentFile=/opt/pi_tracker/current/backend/.env
+ExecStart=/opt/pi_tracker/current/backend/venv/bin/python -m app.services.local_invoice_scraper.scraper

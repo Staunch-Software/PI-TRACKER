@@ -54,7 +54,7 @@ export function SoaPaymentStatusModal({ onClose }: Props) {
             <div className="modal-body">
               <p style={{ marginTop: 0, color: 'var(--color-text-muted)', fontSize: 13 }}>
                 Upload the daily SAP "Payment Status" export (already-paid invoices). Each row is checked against
-                SmartPAL, PIR, invoice mail, and PI Tracker, so anything paid with no record on our side stands out.
+                SmartPAL, PIR, invoice mail, Local Invoice Approval, and PI Tracker, so anything paid with no record on our side stands out.
                 This is a one-off report — nothing is saved.
               </p>
               <div className="field">

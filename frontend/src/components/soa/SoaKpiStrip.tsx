@@ -52,7 +52,7 @@ export function SoaKpiStrip() {
         <div className="kpi-content">
           <div className="kpi-value-premium">By Source</div>
           <div className="kpi-label-premium soa-kpi-label-wrap">
-            SmartPAL {kpis.byMatchSource.smartpal} · PIR {kpis.byMatchSource.pir} · Mail {kpis.byMatchSource.invoiceMail} · No Match {kpis.byMatchSource.none}
+            SmartPAL {kpis.byMatchSource.smartpal} · PIR {kpis.byMatchSource.pir} · Mail {kpis.byMatchSource.invoiceMail} · Local Invoice {kpis.byMatchSource.localInvoice} · No Match {kpis.byMatchSource.none}
           </div>
         </div>
       </div>

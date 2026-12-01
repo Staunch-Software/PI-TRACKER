@@ -18,6 +18,7 @@ const FILTER_TABS: { key: MatchFilter; label: string }[] = [
   { key: SoaMatchSource.SMARTPAL, label: 'SmartPAL' },
   { key: SoaMatchSource.PIR, label: 'PIR' },
   { key: SoaMatchSource.INVOICE_MAIL, label: 'Invoice Mail Only' },
+  { key: SoaMatchSource.LOCAL_INVOICE, label: 'Local Invoice Approval' },
 ];
 
 // Well above realistic current volume — this page has no per-row UI pagination yet (matches

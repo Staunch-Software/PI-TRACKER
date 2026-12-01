@@ -8,9 +8,11 @@
 #      until that lands this source will simply have nothing to match against)
 #   2. pir_entries, by invoice number
 #   3. invoice_mail_entries, by invoice number
-#   4. smartpal_invoice_entries, by FALLBACK match (see below) — only when 1-3 found nothing
-#   5. pir_entries, by fallback match — only when 4 found nothing either
-#   6. none of the above -> NONE ("No Match", needs triage)
+#   4. local_invoice_entries, by invoice number (SmartPAL's "Local Invoice Approval" — invoices
+#      registered without a PO, see that model's docstring; added 2026-12-01)
+#   5. smartpal_invoice_entries, by FALLBACK match (see below) — only when 1-4 found nothing
+#   6. pir_entries, by fallback match — only when 5 found nothing either
+#   7. none of the above -> NONE ("No Match", needs triage)
 #
 # Match key for 1-3 is invoice_number_normalized (see normalize.py) — built as in-memory dicts
 # here rather than a SQL join, since PIR's invoice number can live in any of 3 columns
@@ -45,6 +47,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.invoice_mail_entry import InvoiceMailEntry
+from app.models.local_invoice_entry import LocalInvoiceEntry
 from app.models.pi_entry import PiEntry
 from app.models.pir_entry import PirEntry
 from app.models.smartpal_invoice_entry import SmartpalInvoiceEntry
@@ -82,6 +85,19 @@ def _build_invoice_mail_index(db: Session) -> dict[str, InvoiceMailEntry]:
     index: dict[str, InvoiceMailEntry] = {}
     for entry in db.execute(select(InvoiceMailEntry)).scalars():
         index.setdefault(entry.invoice_number_normalized, entry)
+    return index
+
+
+def _build_local_invoice_index(db: Session) -> dict[str, LocalInvoiceEntry]:
+    """SmartPAL's "Local Invoice Approval" (invoices registered without a PO — see
+    app/models/local_invoice_entry.py docstring) as a 4th exact-match source, same shape as
+    _build_smartpal_index: keyed by both SmartPAL's own reg no and the vendor's own invoice
+    number, since either could be what a vendor's SOA quotes."""
+    index: dict[str, LocalInvoiceEntry] = {}
+    for entry in db.execute(select(LocalInvoiceEntry)).scalars():
+        for raw in (entry.invoice_no, entry.vendor_invoice_no):
+            if raw:
+                index.setdefault(normalize_invoice_number(raw), entry)
     return index
 
 
@@ -246,6 +262,7 @@ def build_match_sources(
         MatchSource("SMARTPAL", _build_smartpal_index(db), lambda e: e.status or "Unknown SmartPAL Status"),
         MatchSource("PIR", _build_pir_index(db), lambda e: "Needs Triage"),
         MatchSource("INVOICE_MAIL", _build_invoice_mail_index(db), lambda e: "Known Only From Invoice Mail"),
+        MatchSource("LOCAL_INVOICE", _build_local_invoice_index(db), lambda e: e.status or "Unknown Status"),
     ]
     fallback_sources = [
         FallbackMatchSource(

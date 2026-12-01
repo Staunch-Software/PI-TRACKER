@@ -15,6 +15,7 @@ from app.models import (  # noqa: E402,F401
     invoice_attachment,
     invoice_mail_entry,
     landing_report,
+    local_invoice_entry,
     owner_recipient,
     pending_weekly_snapshot,
     pi_entry,

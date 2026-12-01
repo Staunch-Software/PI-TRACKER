@@ -143,6 +143,8 @@ sudo cp /opt/pi_tracker/repo/deploy/pi_tracker.service \
         /opt/pi_tracker/repo/deploy/pi_tracker_po_scrape.timer \
         /opt/pi_tracker/repo/deploy/pi_tracker_vendor_master_scrape.service \
         /opt/pi_tracker/repo/deploy/pi_tracker_vendor_master_scrape.timer \
+        /opt/pi_tracker/repo/deploy/pi_tracker_local_invoice_scrape.service \
+        /opt/pi_tracker/repo/deploy/pi_tracker_local_invoice_scrape.timer \
         /opt/pi_tracker/repo/deploy/pi_tracker_soa_ingest.service \
         /opt/pi_tracker/repo/deploy/pi_tracker_soa_ingest.timer \
         /etc/systemd/system/
@@ -153,6 +155,7 @@ sudo systemctl enable --now pi_tracker_smartpal_invoice_scrape.timer
 sudo systemctl enable --now pi_tracker_invoice_registration_scrape.timer
 sudo systemctl enable --now pi_tracker_po_scrape.timer
 sudo systemctl enable --now pi_tracker_vendor_master_scrape.timer
+sudo systemctl enable --now pi_tracker_local_invoice_scrape.timer
 sudo systemctl enable --now pi_tracker_soa_ingest.timer
 ```
 
@@ -213,6 +216,7 @@ web service:
 | `pi_tracker_invoice_registration_scrape` | `app.services.approved_invoice_scraper.scraper` | 07:00 / 19:00 | AMNS-fleet approved invoices + `invoice_registrations` ("Registered By") |
 | `pi_tracker_po_scrape` | `app.services.po_scraper.scraper` | 07:30 / 19:30 | Fleet-wide `pr_entries`/`po_entries` sweep (from 01-Jul-2026) feeding the DD Tracker module |
 | `pi_tracker_vendor_master_scrape` | `app.services.vendor_master_scraper.scraper` | 08:00 / 20:00 | Fleet-wide `vendor_master_entries` list sweep (~1,098 vendors) feeding the Vendor Management module's picker |
+| `pi_tracker_local_invoice_scrape` | `app.services.local_invoice_scraper.scraper` | 08:30 / 20:30 | SmartPAL "Local Invoice Approval" (invoices without a PO) sweep feeding SOA reconciliation matching |
 
 All five log into the same SmartPAL account (just different modules — `AccountsPALApp` for the
 first, `PurchasePALApp` for the other three), and a second concurrent login can kick out the first

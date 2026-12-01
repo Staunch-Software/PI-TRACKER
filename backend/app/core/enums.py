@@ -104,6 +104,7 @@ class SoaMatchSource(str, enum.Enum):
     SMARTPAL = "SMARTPAL"
     PIR = "PIR"
     INVOICE_MAIL = "INVOICE_MAIL"
+    LOCAL_INVOICE = "LOCAL_INVOICE"
     NONE = "NONE"
 
 
@@ -111,6 +112,7 @@ SOA_MATCH_SOURCE_LABELS: dict[SoaMatchSource, str] = {
     SoaMatchSource.SMARTPAL: "SmartPAL",
     SoaMatchSource.PIR: "PIR",
     SoaMatchSource.INVOICE_MAIL: "Invoice Mail Only",
+    SoaMatchSource.LOCAL_INVOICE: "Local Invoice Approval",
     SoaMatchSource.NONE: "No Match",
 }
 
