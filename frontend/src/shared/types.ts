@@ -305,6 +305,36 @@ export interface PendingStageSummaryResponse {
   weekLabels?: string[];
 }
 
+// Vendor Payment tab: mirrors VendorPaymentSummaryResponse in backend/app/schemas/pending_items.py.
+export interface VendorPaymentCurrencyTotal {
+  currency: string;
+  paidAmount: number | string;
+  unpaidAmount: number | string;
+  totalAmount: number | string;
+}
+
+export interface VendorPaymentVendorRow {
+  vendorName: string;
+  invoiceCount: number;
+  paidInvoiceCount: number;
+  unpaidInvoiceCount: number;
+  currencyTotals: VendorPaymentCurrencyTotal[];
+  primaryCurrency: string | null;
+  paidPercent: number | null;
+}
+
+export interface VendorPaymentFleetTotals {
+  vendorCount: number;
+  invoiceCount: number;
+  currencyTotals: VendorPaymentCurrencyTotal[];
+}
+
+export interface VendorPaymentSummaryResponse {
+  fleet: 'amns' | 'other';
+  vendors: VendorPaymentVendorRow[];
+  totals: VendorPaymentFleetTotals;
+}
+
 export interface SendPendingSummaryEmailRequest {
   role?: string;
   stage?: string | null;

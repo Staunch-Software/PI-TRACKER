@@ -3,6 +3,7 @@ import os
 import re
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from io import BytesIO
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -19,6 +20,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, require_module_access, require_roles
 from app.core.enums import UserRole
 from app.db.session import get_db
+from app.models.approved_invoice_entry import ApprovedInvoiceEntry
 from app.models.excluded_category_po import ExcludedCategoryPo
 from app.models.po_entry import PoEntry
 from app.models.pr_entry import PrEntry
@@ -55,6 +57,10 @@ from app.schemas.pending_items import (
     VesselPrReviewEmailRequest,
     PreviewVesselPrReviewEmailResponse,
     SendVesselPrReviewEmailResponse,
+    VendorPaymentCurrencyTotal,
+    VendorPaymentFleetTotals,
+    VendorPaymentSummaryResponse,
+    VendorPaymentVendorRow,
 )
 
 _STAGES = ("Requisition", "Purchase Order", "Invoice")
@@ -2693,6 +2699,147 @@ def get_pending_items_filter_options(db: Session = Depends(get_db)) -> PendingIt
         owner_name=sorted({i.owner_name for i in items if i.owner_name}),
         status=sorted({i.status for i in items if i.status}),
     )
+
+
+def _normalize_currency(code: str | None) -> str:
+    c = (code or "").strip().upper()
+    return c or "UNK"
+
+
+def _compute_vendor_payment_summary(db: Session, fleet: str, search: str | None) -> VendorPaymentSummaryResponse:
+    """Vendor-wise paid vs unpaid invoice totals for the Vendor Payment tab.
+
+    'amns' reads approved_invoice_entries — the 4 AMNS-fleet vessels, where payment_status is
+    app-managed (see ApprovedInvoiceEntry's docstring) and every row belongs to this fleet by
+    construction, no vessel filter needed.
+
+    'other' reads smartpal_invoice_entries.paid_status for every vessel OUTSIDE the AMNS set —
+    confirmed by the user 2026-12-01 to be fully scraped fleet-wide (see SmartpalInvoiceEntry's
+    docstring). A row with no vessel_name is excluded (ownership unknown), as is any "Rejected"
+    invoice — a rejected invoice was never going to be paid, so counting it as "unpaid" would
+    overstate what's actually outstanding.
+
+    Amounts are kept per-currency throughout (same no-cross-currency-conversion stance as the rest
+    of the app) and aggregated in Python rather than SQL, same convention as
+    _resolve_vendor_email's "cheap at this table size" comment above.
+    """
+    # (vendor_name, currency) -> [paid_amount, unpaid_amount, paid_count, unpaid_count]
+    buckets: dict[tuple[str, str], list] = defaultdict(lambda: [Decimal("0"), Decimal("0"), 0, 0])
+
+    if fleet == "amns":
+        rows = db.query(
+            ApprovedInvoiceEntry.vendor_name,
+            ApprovedInvoiceEntry.currency_code,
+            ApprovedInvoiceEntry.amount,
+            ApprovedInvoiceEntry.payment_status,
+        ).all()
+        for vendor_name, currency_code, amount, payment_status in rows:
+            if not vendor_name or not vendor_name.strip():
+                continue
+            key = (vendor_name.strip(), _normalize_currency(currency_code))
+            bucket = buckets[key]
+            if payment_status == "PAID":
+                bucket[0] += amount or Decimal("0")
+                bucket[2] += 1
+            else:
+                bucket[1] += amount or Decimal("0")
+                bucket[3] += 1
+    elif fleet == "other":
+        rows = db.query(
+            SmartpalInvoiceEntry.vendor_name,
+            SmartpalInvoiceEntry.currency_code,
+            SmartpalInvoiceEntry.amount,
+            SmartpalInvoiceEntry.paid_status,
+            SmartpalInvoiceEntry.vessel_name,
+            SmartpalInvoiceEntry.status,
+        ).all()
+        for vendor_name, currency_code, amount, paid_status, vessel_name, inv_status in rows:
+            if not vendor_name or not vendor_name.strip():
+                continue
+            vessel_upper = (vessel_name or "").strip().upper()
+            if not vessel_upper or vessel_upper in _AMNS_VESSEL_NAMES_UPPER:
+                continue
+            if (inv_status or "").strip().casefold() == "rejected":
+                continue
+            key = (vendor_name.strip(), _normalize_currency(currency_code))
+            bucket = buckets[key]
+            if (paid_status or "").strip().upper() == "PAID":
+                bucket[0] += amount or Decimal("0")
+                bucket[2] += 1
+            else:
+                bucket[1] += amount or Decimal("0")
+                bucket[3] += 1
+    else:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="fleet must be 'amns' or 'other'")
+
+    if search:
+        q = search.strip().casefold()
+        buckets = {key: val for key, val in buckets.items() if q in key[0].casefold()}
+
+    vendor_currencies: dict[str, list[VendorPaymentCurrencyTotal]] = defaultdict(list)
+    vendor_counts: dict[str, list[int]] = defaultdict(lambda: [0, 0])  # [paid_count, unpaid_count]
+    fleet_currency_totals: dict[str, list[Decimal]] = defaultdict(lambda: [Decimal("0"), Decimal("0")])
+
+    for (vendor_name, currency), (paid_amt, unpaid_amt, paid_cnt, unpaid_cnt) in buckets.items():
+        vendor_currencies[vendor_name].append(
+            VendorPaymentCurrencyTotal(
+                currency=currency,
+                paid_amount=paid_amt,
+                unpaid_amount=unpaid_amt,
+                total_amount=paid_amt + unpaid_amt,
+            )
+        )
+        vendor_counts[vendor_name][0] += paid_cnt
+        vendor_counts[vendor_name][1] += unpaid_cnt
+        fleet_currency_totals[currency][0] += paid_amt
+        fleet_currency_totals[currency][1] += unpaid_amt
+
+    vendor_rows: list[VendorPaymentVendorRow] = []
+    for vendor_name, currency_totals in vendor_currencies.items():
+        currency_totals.sort(key=lambda c: -c.total_amount)
+        primary = currency_totals[0] if currency_totals else None
+        paid_cnt, unpaid_cnt = vendor_counts[vendor_name]
+        paid_percent = None
+        if primary:
+            paid_percent = float(primary.paid_amount / primary.total_amount * 100) if primary.total_amount else 0.0
+        vendor_rows.append(
+            VendorPaymentVendorRow(
+                vendor_name=vendor_name,
+                invoice_count=paid_cnt + unpaid_cnt,
+                paid_invoice_count=paid_cnt,
+                unpaid_invoice_count=unpaid_cnt,
+                currency_totals=currency_totals,
+                primary_currency=primary.currency if primary else None,
+                paid_percent=paid_percent,
+            )
+        )
+
+    vendor_rows.sort(key=lambda v: (-v.invoice_count, v.vendor_name))
+
+    totals = VendorPaymentFleetTotals(
+        vendor_count=len(vendor_rows),
+        invoice_count=sum(v.invoice_count for v in vendor_rows),
+        currency_totals=[
+            VendorPaymentCurrencyTotal(
+                currency=currency,
+                paid_amount=paid_amt,
+                unpaid_amount=unpaid_amt,
+                total_amount=paid_amt + unpaid_amt,
+            )
+            for currency, (paid_amt, unpaid_amt) in sorted(fleet_currency_totals.items())
+        ],
+    )
+
+    return VendorPaymentSummaryResponse(fleet=fleet, vendors=vendor_rows, totals=totals)
+
+
+@router.get("/vendor-payment-summary", response_model=VendorPaymentSummaryResponse)
+def get_vendor_payment_summary(
+    db: Session = Depends(get_db),
+    fleet: str = Query(default="amns", pattern="^(amns|other)$"),
+    search: str | None = Query(default=None),
+) -> VendorPaymentSummaryResponse:
+    return _compute_vendor_payment_summary(db, fleet, search)
 
 
 def _resolve_vendor_email(vendor_name: str | None, db: Session) -> str | None:

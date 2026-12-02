@@ -22,10 +22,9 @@ class SmartpalInvoiceEntry(Base):
     Deliberately a separate table from approved_invoice_entries rather than broadening that one:
     approved_invoice_entries has its own distinct purpose (the app-owned payment_status
     Paid/Not-Paid workflow, scoped to the 4 AMNS vessels only) and mixing "every status, every
-    vendor/vessel" into it would blur that. This table is populated by a scraper extension still
-    to be built — see PR notes — that widens scope beyond the 4 AMNS vessels and the Finally
-    Approved tab; until that lands, this table exists as the schema SOA matching reads from, but
-    will be empty / only partially populated.
+    vendor/vessel" into it would blur that. The scraper extension that widens scope beyond the 4
+    AMNS vessels and the Finally Approved tab has landed and was confirmed fully scraping the
+    fleet as of 2026-11-30 — this table is populated fleet-wide, not partial.
 
     Same live-snapshot upsert convention as pir_entries/approved_invoice_entries — status text is
     SmartPAL's own live value, so re-running the scrape after an invoice moves from Pending to

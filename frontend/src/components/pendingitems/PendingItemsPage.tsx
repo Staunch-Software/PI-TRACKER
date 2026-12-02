@@ -13,6 +13,7 @@ import { roleLabel } from '../../shared';
 import { SearchIcon } from '../common/SearchIcon';
 import { PaginationBar } from '../common/PaginationBar';
 import { PendingDashboardPage } from './PendingDashboardPage';
+import { VendorPaymentPage } from './VendorPaymentPage';
 import {
   PendingGroupedDetailedTable,
   type GroupedSortColumn,
@@ -432,15 +433,16 @@ function MultiSelectDropdown({ label, values, options, onChange }: MultiSelectDr
 
 export function PendingItemsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const activeView = searchParams.get('view') === 'items' ? 'items' : 'dashboard';
+  const viewParam = searchParams.get('view');
+  const activeView = viewParam === 'items' ? 'items' : viewParam === 'vendorPayment' ? 'vendorPayment' : 'dashboard';
 
-  function setActiveView(view: 'dashboard' | 'items') {
+  function setActiveView(view: 'dashboard' | 'items' | 'vendorPayment') {
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
-      if (view === 'items') {
-        next.set('view', 'items');
-      } else {
+      if (view === 'dashboard') {
         next.delete('view');
+      } else {
+        next.set('view', view);
       }
       return next;
     });
@@ -761,7 +763,9 @@ export function PendingItemsPage() {
           <h1 className="tracker-page-title">
             {activeView === 'dashboard'
               ? `${roleLabel('TSI')} / ${roleLabel('TA')} Pending Dashboard`
-              : `${roleLabel('TSI')} / ${roleLabel('TA')} Pending Items`}
+              : activeView === 'vendorPayment'
+                ? 'Vendor Payment'
+                : `${roleLabel('TSI')} / ${roleLabel('TA')} Pending Items`}
           </h1>
           <div className="tracker-view-tabs" role="tablist" aria-label="Pending view mode">
             <button
@@ -793,6 +797,19 @@ export function PendingItemsPage() {
               </svg>
               <span>Detailed Items</span>
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeView === 'vendorPayment'}
+              className={`tracker-view-tab ${activeView === 'vendorPayment' ? 'active' : ''}`}
+              onClick={() => setActiveView('vendorPayment')}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="12" y1="1" x2="12" y2="23" />
+                <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />
+              </svg>
+              <span>Vendor Payment</span>
+            </button>
           </div>
         </div>
 
@@ -816,6 +833,8 @@ export function PendingItemsPage() {
 
       {activeView === 'dashboard' ? (
         <PendingDashboardPage onDrillDown={handleDrillDown} />
+      ) : activeView === 'vendorPayment' ? (
+        <VendorPaymentPage />
       ) : (
         <>
           {/* Top stage tabs */}

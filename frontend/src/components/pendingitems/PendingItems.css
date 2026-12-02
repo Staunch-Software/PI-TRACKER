@@ -4545,6 +4545,222 @@ body:has(.pending-items-page) .page-content {
   transform: translateY(0);
 }
 
+/* ── Vendor Payment tab ── */
+.vendor-payment-view {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.fleet-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.fleet-tabs {
+  display: flex;
+  gap: 8px;
+}
+
+.fleet-tab {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 16px;
+  border-radius: 9px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  color: #64748b;
+  font: inherit;
+  font-weight: 600;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.fleet-tab.active {
+  border-color: #2563eb;
+  color: #0f172a;
+  background: #eff6ff;
+}
+
+.view-toggle {
+  display: flex;
+  gap: 2px;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 3px;
+}
+
+.view-toggle button {
+  padding: 6px 14px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: #64748b;
+  font: inherit;
+  font-weight: 600;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.view-toggle button.active {
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.vendor-payment-toolbar {
+  margin-top: 0;
+}
+
+.vp-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+}
+
+.vp-kpi {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.vp-kpi-label {
+  font-size: 11.5px;
+  color: #94a3b8;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.vp-kpi-value {
+  font-size: 20px;
+  font-weight: 700;
+  color: #0f172a;
+  font-variant-numeric: tabular-nums;
+}
+
+.vp-kpi-split {
+  display: flex;
+  gap: 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.vp-kpi-paid {
+  color: #047857;
+}
+
+.vp-kpi-unpaid {
+  color: #dc2626;
+}
+
+.vp-vendor-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.vp-vendor-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 14px 16px;
+  min-width: 0;
+}
+
+.vp-vendor-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.vp-vendor-name {
+  font-weight: 700;
+  font-size: 13.5px;
+  color: #0f172a;
+}
+
+.vp-vendor-meta {
+  font-size: 11.5px;
+  color: #94a3b8;
+  margin-top: 2px;
+}
+
+.vp-bar {
+  height: 9px;
+  border-radius: 999px;
+  overflow: hidden;
+  display: flex;
+  background: #f1f5f9;
+  margin-bottom: 9px;
+}
+
+.vp-bar-paid {
+  background: #22c55e;
+}
+
+.vp-bar-unpaid {
+  background: #ef4444;
+}
+
+.vp-currency-breakdown {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.vp-currency-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #475569;
+  padding: 3px 10px 3px 3px;
+  border-radius: 999px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+
+.vendor-payment-scroll {
+  overflow-x: auto;
+}
+
+.vendor-payment-table thead th {
+  white-space: nowrap;
+}
+
+.vendor-payment-table td.vendor-cell {
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.vendor-payment-table tfoot td {
+  font-weight: 700;
+  background: #f8fafc;
+  border-top: 2px solid #e2e8f0;
+}
+
+.tracker-empty {
+  padding: 30px;
+  text-align: center;
+  color: #64748b;
+  font-size: 13px;
+}
+
 
 
 
