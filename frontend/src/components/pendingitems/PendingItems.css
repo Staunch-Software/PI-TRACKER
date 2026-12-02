@@ -5724,11 +5724,72 @@ body:has(.pending-items-page) .page-content {
   color: #0f172a;
 }
 
+.vp-table-card-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
 .vp-table-card-stats {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.vp-export-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.vp-export-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 13px;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.16s ease;
+}
+
+.vp-export-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.vp-export-btn-primary {
+  border: 1px solid #047857;
+  background: linear-gradient(135deg, #047857 0%, #059669 100%);
+  color: #ffffff;
+  box-shadow: 0 2px 6px -1px rgba(4, 120, 87, 0.28);
+}
+
+.vp-export-btn-primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #065f46 0%, #047857 100%);
+  box-shadow: 0 4px 10px -1px rgba(4, 120, 87, 0.35);
+  transform: translateY(-1px);
+}
+
+.vp-export-btn-secondary {
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #0f4c81;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.vp-export-btn-secondary:hover:not(:disabled) {
+  background: #f0f7ff;
+  border-color: #93c5fd;
+  color: #0b3a63;
 }
 
 .vp-table-stat-pill {
@@ -6317,6 +6378,15 @@ table.data-table.vendor-payment-table tfoot td.vp-tfoot-count {
   .vp-table-card-header {
     padding: 11px 12px;
   }
+
+  .vp-table-card-right,
+  .vp-export-actions {
+    width: 100%;
+  }
+
+  .vp-export-btn {
+    flex: 1 1 auto;
+  }
 }
 
 @media (min-width: 1441px) and (max-width: 2559px) {
@@ -6493,6 +6563,13 @@ table.data-table.vendor-payment-table tfoot td.vp-tfoot-count {
   .vp-table-stat-pill {
     font-size: 13.5px;
     padding: 5px 12px;
+  }
+
+  .vp-export-btn {
+    height: 40px;
+    padding: 0 18px;
+    font-size: 14px;
+    border-radius: 10px;
   }
 
   table.data-table.vendor-payment-table thead th {

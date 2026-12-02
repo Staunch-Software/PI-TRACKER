@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { api } from '../../lib/api';
+import { api, ApiError } from '../../lib/api';
 import type { VendorPaymentCurrencyTotal, VendorPaymentSummaryResponse, VendorPaymentVendorRow } from '../../shared';
 import { SearchIcon } from '../common/SearchIcon';
 
@@ -65,6 +65,27 @@ function RefreshIcon({ spinning }: { spinning: boolean }) {
       <polyline points="23 4 23 10 17 10" />
       <polyline points="1 20 1 14 7 14" />
       <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
+    </svg>
+  );
+}
+
+function ExcelIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+      <polyline points="14 2 14 8 20 8" />
+      <path d="M9.5 13 14.5 18" />
+      <path d="M14.5 13 9.5 18" />
     </svg>
   );
 }
@@ -318,6 +339,8 @@ export function VendorPaymentPage() {
   const [currencyFilter, setCurrencyFilter] = useState<string | null>(null);
   const [sortBy, setSortBy] = useState<SortColumn>('invoiceCount');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const [exportingFleet, setExportingFleet] = useState<Fleet | 'both' | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   const summaryQuery = useQuery({
     queryKey: ['vendor-payment-summary', fleet],
@@ -473,6 +496,41 @@ export function VendorPaymentPage() {
     const [col, dir] = val.split(':') as [SortColumn, 'asc' | 'desc'];
     setSortBy(col);
     setSortDir(dir);
+  }
+
+  async function handleExportExcel(targetFleet: Fleet | 'both') {
+    setExportError(null);
+    setExportingFleet(targetFleet);
+    try {
+      const params = new URLSearchParams({
+        fleet: targetFleet,
+        status: statusFilter,
+        sort_by: sortBy,
+        sort_dir: sortDir,
+      });
+      const q = search.trim();
+      if (q) params.set('search', q);
+      if (currencyFilter) params.set('currency', currencyFilter);
+      const { blob, filename } = await api.getBlob(`/pending-items/vendor-payment-summary/export?${params.toString()}`);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      const fallbackName =
+        targetFleet === 'amns'
+          ? 'AMNS_Vessels_Vendor_Payment_Ledger.xlsx'
+          : targetFleet === 'other'
+            ? 'Other_Vessels_Vendor_Payment_Ledger.xlsx'
+            : 'All_Fleets_Vendor_Payment_Ledger.xlsx';
+      link.download = filename ?? fallbackName;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setExportError(err instanceof ApiError ? err.message : 'Failed to export vendor payment Excel.');
+    } finally {
+      setExportingFleet(null);
+    }
   }
 
   return (
@@ -745,6 +803,17 @@ export function VendorPaymentPage() {
             </div>
           </div>
 
+          {exportError && (
+            <div className="tracker-export-error">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="10" />
+                <line x1="12" y1="8" x2="12" y2="12" />
+                <line x1="12" y1="16" x2="12.01" y2="16" />
+              </svg>
+              {exportError}
+            </div>
+          )}
+
           {filteredVendors.length === 0 ? (
             <div className="tracker-table-card vp-empty-card">
               <div className="tracker-empty">
@@ -786,6 +855,8 @@ export function VendorPaymentPage() {
               sortBy={sortBy}
               sortDir={sortDir}
               onSort={handleSort}
+              onExport={handleExportExcel}
+              exportingFleet={exportingFleet}
             />
           )}
         </>
@@ -891,6 +962,8 @@ function DetailedTable({
   sortBy,
   sortDir,
   onSort,
+  onExport,
+  exportingFleet,
 }: {
   vendors: VendorPaymentVendorRow[];
   totals: {
@@ -905,6 +978,8 @@ function DetailedTable({
   sortBy: SortColumn;
   sortDir: 'asc' | 'desc';
   onSort: (column: SortColumn) => void;
+  onExport: (targetFleet: Fleet | 'both') => void;
+  exportingFleet: Fleet | 'both' | null;
 }) {
   function sortIndicator(col: SortColumn) {
     if (sortBy !== col) return null;
@@ -922,19 +997,47 @@ function DetailedTable({
             Vendor Payment Ledger{currencyFilter ? ` · ${currencyFilter}` : ''}
           </h2>
         </div>
-        <div className="vp-table-card-stats">
-          <span className="vp-table-stat-pill">
-            <span>Vendors</span>
-            <strong>{vendors.length}</strong>
-          </span>
-          <span className="vp-table-stat-pill paid">
-            <span>Paid Inv.</span>
-            <strong>{totals.paidInvoiceCount}</strong>
-          </span>
-          <span className="vp-table-stat-pill unpaid">
-            <span>Unpaid Inv.</span>
-            <strong>{totals.unpaidInvoiceCount}</strong>
-          </span>
+        <div className="vp-table-card-right">
+          <div className="vp-table-card-stats">
+            <span className="vp-table-stat-pill">
+              <span>Vendors</span>
+              <strong>{vendors.length}</strong>
+            </span>
+            <span className="vp-table-stat-pill paid">
+              <span>Paid Inv.</span>
+              <strong>{totals.paidInvoiceCount}</strong>
+            </span>
+            <span className="vp-table-stat-pill unpaid">
+              <span>Unpaid Inv.</span>
+              <strong>{totals.unpaidInvoiceCount}</strong>
+            </span>
+          </div>
+          <div className="vp-export-actions">
+            <button
+              type="button"
+              className="vp-export-btn vp-export-btn-primary"
+              onClick={() => onExport(fleet)}
+              disabled={exportingFleet !== null}
+              title={`Download ${fleet === 'amns' ? 'AMNS Vessels' : 'Other Vessels'} detailed ledger to Excel`}
+            >
+              <ExcelIcon />
+              <span>
+                {exportingFleet === fleet
+                  ? 'Exporting…'
+                  : `Export ${fleet === 'amns' ? 'AMNS' : 'Other'} Excel`}
+              </span>
+            </button>
+            <button
+              type="button"
+              className="vp-export-btn vp-export-btn-secondary"
+              onClick={() => onExport('both')}
+              disabled={exportingFleet !== null}
+              title="Download Excel workbook with both AMNS Vessels and Other Vessels tabs"
+            >
+              <ExcelIcon />
+              <span>{exportingFleet === 'both' ? 'Exporting…' : 'Export Both Fleets'}</span>
+            </button>
+          </div>
         </div>
       </div>
 

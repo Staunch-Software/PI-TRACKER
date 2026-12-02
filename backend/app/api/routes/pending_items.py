@@ -29,6 +29,7 @@ from app.models.pending_weekly_snapshot import PendingWeeklySnapshot
 from app.models.user import User
 from app.models.vendor_master_entry import VendorMasterEntry
 from app.services import vessel_owners
+from app.services.vendor_payment_export import build_vendor_payment_workbook
 from app.services.pi_reminder_mailer import send_mail, validate_recipient_emails
 from app.services.po_scraper.scraper import _EXCLUDED_CATEGORIES, _normalize_category
 from app.schemas.common import PaginatedResult
@@ -2856,6 +2857,52 @@ def get_vendor_payment_summary(
     search: str | None = Query(default=None),
 ) -> VendorPaymentSummaryResponse:
     return _compute_vendor_payment_summary(db, fleet, search)
+
+
+@router.get("/vendor-payment-summary/export")
+def export_vendor_payment_summary(
+    db: Session = Depends(get_db),
+    fleet: str = Query(default="amns", pattern="^(amns|other|both)$"),
+    search: str | None = Query(default=None),
+    status_filter: str = Query(default="all", alias="status", pattern="^(all|unpaid|paid)$"),
+    currency: str | None = Query(default=None),
+    sort_by: str = Query(
+        default="invoiceCount",
+        pattern="^(vendorName|invoiceCount|paidInvoiceCount|unpaidInvoiceCount|paidAmount|unpaidAmount|totalAmount|paidPercent)$",
+    ),
+    sort_dir: str = Query(default="desc", pattern="^(asc|desc)$"),
+) -> StreamingResponse:
+    """Exports the Vendor Payment Detailed ledger table for AMNS Vessels, Other Vessels, or both
+    with the same grouped colored headers, currency breakdown rows, filters, sort order, and totals."""
+    fleets = ("amns", "other") if fleet == "both" else (fleet,)
+    # Pass search=None into _compute_vendor_payment_summary so filter_and_sort_vendor_payment runs
+    # one unified filter pipeline across search, status, currency, and sort.
+    summaries = [_compute_vendor_payment_summary(db, f, None) for f in fleets]
+    workbook = build_vendor_payment_workbook(
+        summaries,
+        search=search,
+        status_filter=status_filter,
+        currency_filter=currency,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+    )
+
+    buffer = BytesIO()
+    workbook.save(buffer)
+    buffer.seek(0)
+
+    if fleet == "amns":
+        filename = "AMNS_Vessels_Vendor_Payment_Ledger.xlsx"
+    elif fleet == "other":
+        filename = "Other_Vessels_Vendor_Payment_Ledger.xlsx"
+    else:
+        filename = "All_Fleets_Vendor_Payment_Ledger.xlsx"
+
+    return StreamingResponse(
+        buffer,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename={filename}"},
+    )
 
 
 def _resolve_vendor_email(vendor_name: str | None, db: Session) -> str | None:
