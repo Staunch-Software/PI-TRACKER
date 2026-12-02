@@ -2841,6 +2841,8 @@ def _compute_vendor_payment_summary(db: Session, fleet: str, search: str | None)
     totals = VendorPaymentFleetTotals(
         vendor_count=len(vendor_rows),
         invoice_count=sum(v.invoice_count for v in vendor_rows),
+        paid_invoice_count=sum(v.paid_invoice_count for v in vendor_rows),
+        unpaid_invoice_count=sum(v.unpaid_invoice_count for v in vendor_rows),
         currency_totals=[
             VendorPaymentCurrencyTotal(
                 currency=currency,

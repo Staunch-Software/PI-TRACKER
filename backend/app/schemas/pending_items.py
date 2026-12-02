@@ -295,6 +295,8 @@ class VendorPaymentVendorRow(CamelModel):
 class VendorPaymentFleetTotals(CamelModel):
     vendor_count: int
     invoice_count: int
+    paid_invoice_count: int = 0
+    unpaid_invoice_count: int = 0
     currency_totals: list[VendorPaymentCurrencyTotal]
 
 

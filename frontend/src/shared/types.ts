@@ -326,6 +326,8 @@ export interface VendorPaymentVendorRow {
 export interface VendorPaymentFleetTotals {
   vendorCount: number;
   invoiceCount: number;
+  paidInvoiceCount?: number;
+  unpaidInvoiceCount?: number;
   currencyTotals: VendorPaymentCurrencyTotal[];
 }
 
