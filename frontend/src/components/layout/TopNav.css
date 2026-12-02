@@ -496,24 +496,35 @@
    ========================================================================== */
 
 @media (min-width: 1024px) {
+  .marine-topnav-container {
+    padding: 7px 16px;
+  }
+
+  .marine-topnav {
+    padding: 0 14px;
+    gap: 10px;
+  }
+
+  .marine-topnav-brand span {
+    font-size: 15.5px;
+  }
+
   .marine-topnav-divider {
     display: block;
   }
 
-    .marine-topnav-links {
+  .marine-topnav-links {
     position: static;
     display: flex;
     flex-direction: row;
     align-items: center;
     width: auto;
     padding: 0;
-    gap: 4px;
+    gap: 2px;
     flex: unset;
     /* Without this, a flex child's content-based min-width wins over overflow-x:auto, so a nav
-       bar too wide for the viewport (more likely now that a label like "Vessel Manager/Purchaser
-       Pending" is far longer than the old "TSI/TA Pending") spills past the navbar card instead
-       of scrolling inside it — confirmed live at 1280px wide, the last link got cut off under the
-       user menu rather than being reachable by scroll. */
+       bar too wide for a very narrow desktop viewport scrolls inside the card rather than
+       spilling past it. */
     min-width: 0;
     margin-right: auto;
     overflow-x: auto;
@@ -533,12 +544,72 @@
   }
 
   .marine-nav-link {
-    font-size: 13.5px;
-    padding: 7px 14px;
+    font-size: 12px;
+    padding: 6px 7.5px;
+    letter-spacing: -0.1px;
+  }
+
+  .marine-user-avatar-pill {
+    padding: 4px 10px 4px 4px;
+    gap: 7px;
   }
 
   .marine-topnav-hamburger {
     display: none;
+  }
+}
+
+@media (min-width: 1366px) {
+  .marine-topnav-container {
+    padding: 7px 20px;
+  }
+
+  .marine-topnav {
+    padding: 0 16px;
+    gap: 12px;
+  }
+
+  .marine-topnav-brand span {
+    font-size: 16px;
+  }
+
+  .marine-topnav-links {
+    gap: 3px;
+  }
+
+  .marine-nav-link {
+    font-size: 12.5px;
+    padding: 6px 9px;
+    letter-spacing: 0;
+  }
+
+  .marine-user-avatar-pill {
+    padding: 4px 12px 4px 4px;
+    gap: 8px;
+  }
+}
+
+@media (min-width: 1600px) {
+  .marine-topnav-container {
+    padding: 7px 28px;
+  }
+
+  .marine-topnav {
+    padding: 0 20px;
+    gap: 14px;
+  }
+
+  .marine-topnav-brand span {
+    font-size: 17px;
+  }
+
+  .marine-topnav-links {
+    gap: 4px;
+  }
+
+  .marine-nav-link {
+    font-size: 13.5px;
+    padding: 7px 12px;
   }
 }
 

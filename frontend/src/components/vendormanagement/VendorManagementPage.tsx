@@ -252,34 +252,36 @@ export function VendorManagementPage() {
 
   return (
     <div className="tracker-page vendor-management-page">
-      <div className="tracker-page-header">
-        <h1 className="tracker-page-title">Vendor Management</h1>
-        <div className="tracker-page-count">
-          <span className="count-number">{activeTab === 'activity' ? activityCountQuery.data?.total ?? 0 : entriesQuery.data?.total ?? 0}</span>
-          <span className="count-label">Vendors</span>
+      <div className="tracker-page-header vendor-management-header-bar">
+        <div className="vendor-management-title-group">
+          <h1 className="tracker-page-title">Vendor Management</h1>
+          <div className="tracker-page-count">
+            <span className="count-number">{activeTab === 'activity' ? activityCountQuery.data?.total ?? 0 : entriesQuery.data?.total ?? 0}</span>
+            <span className="count-label">Vendors</span>
+          </div>
         </div>
+        <p className="vendor-management-auto-note">
+          &ldquo;DD Vendors&rdquo; are vendors explicitly added for the bank-details-request/verification workflow &mdash; &ldquo;All Vendors&rdquo;
+          is the full SmartPAL vendor master &mdash; &ldquo;ANMS Vendor&rdquo; shows only AMNS / ANMS fleet vendors &mdash; &ldquo;Active/Inactive
+          Vendors&rdquo; shows whether we&apos;ve ever placed a PO with each vendor, with a vessel-wise breakdown. Every action
+          works the same in any tab; taking one on a vendor that isn&apos;t a DD Vendor yet just starts tracking it.
+        </p>
       </div>
-      <p className="vendor-management-auto-note">
-        "DD Vendors" are vendors explicitly added for the bank-details-request/verification workflow — "All Vendors"
-        is the full SmartPAL vendor master — "ANMS Vendor" shows only AMNS / ANMS fleet vendors — "Active/Inactive
-        Vendors" shows whether we've ever placed a PO with each vendor, with a vessel-wise breakdown. Every action
-        works the same in any tab; taking one on a vendor that isn't a DD Vendor yet just starts tracking it.
-      </p>
 
-      <div className="vendor-docs-tabs" style={{ marginBottom: 14 }}>
-        <button type="button" className={`vendor-docs-tab-btn ${activeTab === 'dd' ? 'active' : ''}`} onClick={() => switchTab('dd')}>
+      <div className="vendor-docs-tabs vendor-management-tabs" role="tablist" aria-label="Vendor lists">
+        <button type="button" role="tab" aria-selected={activeTab === 'dd'} className={`vendor-docs-tab-btn ${activeTab === 'dd' ? 'active' : ''}`} onClick={() => switchTab('dd')}>
           DD Vendors
           <span className="vendor-docs-tab-count">{ddCountQuery.data?.total ?? '—'}</span>
         </button>
-        <button type="button" className={`vendor-docs-tab-btn ${activeTab === 'all' ? 'active' : ''}`} onClick={() => switchTab('all')}>
+        <button type="button" role="tab" aria-selected={activeTab === 'all'} className={`vendor-docs-tab-btn ${activeTab === 'all' ? 'active' : ''}`} onClick={() => switchTab('all')}>
           All Vendors
           <span className="vendor-docs-tab-count">{allCountQuery.data?.total ?? '—'}</span>
         </button>
-        <button type="button" className={`vendor-docs-tab-btn ${activeTab === 'anms' ? 'active' : ''}`} onClick={() => switchTab('anms')}>
+        <button type="button" role="tab" aria-selected={activeTab === 'anms'} className={`vendor-docs-tab-btn ${activeTab === 'anms' ? 'active' : ''}`} onClick={() => switchTab('anms')}>
           ANMS Vendor
           <span className="vendor-docs-tab-count">{anmsCountQuery.data?.total ?? '—'}</span>
         </button>
-        <button type="button" className={`vendor-docs-tab-btn ${activeTab === 'activity' ? 'active' : ''}`} onClick={() => switchTab('activity')}>
+        <button type="button" role="tab" aria-selected={activeTab === 'activity'} className={`vendor-docs-tab-btn ${activeTab === 'activity' ? 'active' : ''}`} onClick={() => switchTab('activity')}>
           Active/Inactive Vendors
           <span className="vendor-docs-tab-count">{activityCountQuery.data?.total ?? '—'}</span>
         </button>
