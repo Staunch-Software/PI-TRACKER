@@ -308,6 +308,38 @@ export interface PendingStageSummaryResponse {
   weekLabels?: string[];
 }
 
+// Vendor Payment tab: mirrors VendorPaymentSummaryResponse in backend/app/schemas/pending_items.py.
+export interface VendorPaymentCurrencyTotal {
+  currency: string;
+  paidAmount: number | string;
+  unpaidAmount: number | string;
+  totalAmount: number | string;
+}
+
+export interface VendorPaymentVendorRow {
+  vendorName: string;
+  invoiceCount: number;
+  paidInvoiceCount: number;
+  unpaidInvoiceCount: number;
+  currencyTotals: VendorPaymentCurrencyTotal[];
+  primaryCurrency: string | null;
+  paidPercent: number | null;
+}
+
+export interface VendorPaymentFleetTotals {
+  vendorCount: number;
+  invoiceCount: number;
+  paidInvoiceCount?: number;
+  unpaidInvoiceCount?: number;
+  currencyTotals: VendorPaymentCurrencyTotal[];
+}
+
+export interface VendorPaymentSummaryResponse {
+  fleet: 'amns' | 'other';
+  vendors: VendorPaymentVendorRow[];
+  totals: VendorPaymentFleetTotals;
+}
+
 export interface SendPendingSummaryEmailRequest {
   role?: string;
   stage?: string | null;
@@ -641,10 +673,10 @@ export interface SoaLineItem {
   matchedEntryId: string | null;
   matchedAt: string | null;
 
-  // Who needs to act next on the matched SmartPAL invoice right now (or who disputed it) — see
-  // backend's _attach_action_details. Null whenever the match isn't a SmartPAL invoice or the
-  // vessel has no known TSI/TA in-charge.
-  actionOwnerRole: 'TSI' | 'TA' | 'DISPUTED' | 'AMNS_INTERNAL' | 'COMPLETED' | null;
+  // Who needs to act next right now (or who disputed it) — see backend's _attach_action_details.
+  // 'PIR' always carries actionOwnerName 'Preeti'. Null whenever the match isn't SmartPAL/PIR, or
+  // a SmartPAL match's vessel has no known TSI/TA in-charge.
+  actionOwnerRole: 'TSI' | 'TA' | 'PIR' | 'DISPUTED' | 'AMNS_INTERNAL' | 'COMPLETED' | null;
   actionOwnerName: string | null;
   disputedBy: string | null;
   disputedAt: string | null;
@@ -1162,4 +1194,11 @@ export interface SyncPoItemsResponse {
   addAmounts: number;
   errors: number;
   message?: string | null;
+}
+
+export interface DirectoryUser {
+  displayName: string | null;
+  mail: string | null;
+  userPrincipalName: string | null;
+  jobTitle: string | null;
 }

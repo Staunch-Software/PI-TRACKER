@@ -662,3 +662,25 @@
 .soa-action-detail-disputed .soa-action-detail-primary {
   color: #B91C1C;
 }
+
+.soa-upload-dropzone {
+  border: 2px dashed var(--color-border);
+  border-radius: 8px;
+  padding: 24px 16px;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.soa-upload-dropzone:hover {
+  border-color: var(--color-primary);
+}
+
+.soa-upload-dropzone.drag-over {
+  border-color: var(--color-primary);
+  background-color: rgba(var(--color-primary-rgb), 0.06);
+}
+
+.soa-upload-dropzone-filename {
+  font-weight: 600;
+}

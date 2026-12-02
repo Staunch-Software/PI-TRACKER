@@ -1,5 +1,7 @@
+import email
 import io
 import re
+from email import policy as email_policy
 from collections import Counter
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
@@ -16,6 +18,9 @@ from fastapi.responses import StreamingResponse
 from app.api.deps import require_module_access, require_roles
 from app.core.enums import UserRole
 from app.db.session import get_db
+from app.models.invoice_mail_entry import InvoiceMailEntry
+from app.models.local_invoice_entry import LocalInvoiceEntry
+from app.models.pir_entry import PirEntry
 from app.models.smartpal_invoice_entry import SmartpalInvoiceEntry
 from app.models.user import User
 from app.models.vessel import Vessel
@@ -37,7 +42,7 @@ from app.services.soa_scraper.ingest import create_or_supersede_soa_document
 from app.services.soa_scraper.line_item_extractor import ExtractedLineItem, extract_line_items
 from app.services.soa_scraper.matching import build_match_sources, match_invoice, rematch_all_current_line_items
 from app.services.soa_scraper.normalize import normalize_invoice_number
-from app.services.soa_scraper.table_extraction import pdf_tables, xlsx_tables
+from app.services.soa_scraper.table_extraction import extract_all_tables, pdf_tables, xlsx_tables
 from app.services.vendor_mapping_importer import normalize_vendor_name
 
 router = APIRouter(prefix="/soa-entries", tags=["soa-entries"])
@@ -61,14 +66,69 @@ _SORTABLE_COLUMNS = {
 }
 
 
+def _fill_vessel_from_match(out: list[dict], db: Session) -> None:
+    """Fills vessel_name on rows whose SOA never named a vessel of its own (vessel_id and
+    vessel_name_raw both blank — confirmed live, e.g. Vina's export has no vessel column at all)
+    but DID find a match, from that matched entry's own vessel field — the invoice is tied to a
+    real vessel there even though the vendor's own SOA line didn't say which one. Never overwrites
+    a vessel the SOA itself named; purely fills in rows that would otherwise show "—"."""
+    unknown_rows = [
+        row for row in out
+        if not row.get("vessel_name") and not row.get("vessel_name_raw")
+        and row.get("match_source") != "NONE" and row.get("matched_entry_id")
+    ]
+    if not unknown_rows:
+        return
+
+    vessel_id_to_name = {v_id: name for v_id, name in db.execute(select(Vessel.id, Vessel.name)).all()}
+
+    ids_by_source: dict[str, set] = {}
+    for row in unknown_rows:
+        ids_by_source.setdefault(row["match_source"], set()).add(row["matched_entry_id"])
+
+    fallback_name_by_id: dict[tuple[str, object], str | None] = {}
+
+    if ids_by_source.get("SMARTPAL"):
+        for entry in db.execute(
+            select(SmartpalInvoiceEntry).where(SmartpalInvoiceEntry.id.in_(ids_by_source["SMARTPAL"]))
+        ).scalars():
+            fallback_name_by_id[("SMARTPAL", entry.id)] = entry.vessel_name
+
+    if ids_by_source.get("PIR"):
+        for entry in db.execute(select(PirEntry).where(PirEntry.id.in_(ids_by_source["PIR"]))).scalars():
+            name = vessel_id_to_name.get(entry.assigned_vessel_id) if entry.assigned_vessel_id else None
+            fallback_name_by_id[("PIR", entry.id)] = name or entry.vessel_name
+
+    if ids_by_source.get("INVOICE_MAIL"):
+        for entry in db.execute(
+            select(InvoiceMailEntry).where(InvoiceMailEntry.id.in_(ids_by_source["INVOICE_MAIL"]))
+        ).scalars():
+            name = vessel_id_to_name.get(entry.vessel_id) if entry.vessel_id else None
+            fallback_name_by_id[("INVOICE_MAIL", entry.id)] = name or entry.vessel_name_raw
+
+    if ids_by_source.get("LOCAL_INVOICE"):
+        for entry in db.execute(
+            select(LocalInvoiceEntry).where(LocalInvoiceEntry.id.in_(ids_by_source["LOCAL_INVOICE"]))
+        ).scalars():
+            name = vessel_id_to_name.get(entry.vessel_id) if entry.vessel_id else None
+            fallback_name_by_id[("LOCAL_INVOICE", entry.id)] = name or entry.vessel_name
+
+    for row in unknown_rows:
+        fallback_name = fallback_name_by_id.get((row["match_source"], row["matched_entry_id"]))
+        if fallback_name:
+            row["vessel_name"] = fallback_name
+
+
 def _attach_action_details(rows: list, db: Session) -> list[dict]:
     """Enriches each SOA line item row with who needs to act next right now (or who disputed it),
     reusing the exact TSI/TA ownership rules api/routes/pending_items.py applies to its Invoice
     stage (see app/services/vessel_owners.py) so the SOA vendor detail modal never disagrees with
-    Pending Items about whose turn it is. Only possible when the row's current match is a
-    SmartPAL invoice — a PIR/INVOICE_MAIL/NONE match, or a vessel with no known TSI/TA in-charge,
-    leaves these fields null."""
+    Pending Items about whose turn it is. A PIR match always goes to Preeti, who clears every PIR
+    regardless of vessel (confirmed with the user — not a per-vessel TSI/TA handoff like SmartPAL).
+    An INVOICE_MAIL/NONE match, or a vessel with no known TSI/TA in-charge, leaves these fields
+    null."""
     out = [dict(row) for row in rows]
+    _fill_vessel_from_match(out, db)
 
     smartpal_ids = {
         row["matched_entry_id"] for row in out if row["match_source"] == "SMARTPAL" and row["matched_entry_id"]
@@ -86,6 +146,11 @@ def _attach_action_details(rows: list, db: Session) -> list[dict]:
         row["disputed_by"] = None
         row["disputed_at"] = None
         row["disputed_remarks"] = None
+
+        if row["match_source"] == "PIR":
+            row["action_owner_role"] = "PIR"
+            row["action_owner_name"] = "Preeti"
+            continue
 
         entry = entries_by_id.get(row["matched_entry_id"]) if row["match_source"] == "SMARTPAL" else None
         if entry is None:
@@ -241,6 +306,41 @@ def rematch_soa_entries(
     return {"matched_count": count}
 
 
+def _parse_eml(data: bytes) -> tuple[str, list[dict]]:
+    """Parses a raw .eml file (an email saved from Outlook/Gmail as "Save As > .eml", or dragged
+    straight out of a mail client) into the same (body_html, attachments) shape extract_all_tables
+    already expects from a live Graph fetch — most vendor SOAs live in the email BODY itself, not
+    an attachment (confirmed live across this module's own vendor audits), so this covers the
+    common case the PDF/Excel-only upload path above can't: a user who downloaded the one mail the
+    poller missed/misparsed and wants to feed it through the exact same table extraction by hand."""
+    msg = email.message_from_bytes(data, policy=email_policy.default)
+
+    body_html = ""
+    html_part = msg.get_body(preferencelist=("html",))
+    if html_part is not None:
+        body_html = html_part.get_content()
+
+    attachments: list[dict] = []
+    for part in msg.iter_attachments():
+        try:
+            content = part.get_content()
+        except Exception:
+            continue
+        if isinstance(content, str):
+            content = content.encode("utf-8", errors="ignore")
+        elif not isinstance(content, (bytes, bytearray)):
+            continue
+        attachments.append(
+            {
+                "name": part.get_filename() or "",
+                "content_type": part.get_content_type(),
+                "bytes": bytes(content),
+            }
+        )
+
+    return body_html, attachments
+
+
 @router.post("/manual-upload", response_model=SoaManualUploadResult)
 async def manual_upload_soa(
     file: UploadFile,
@@ -264,10 +364,13 @@ async def manual_upload_soa(
         tables = pdf_tables(await file.read())
     elif filename.endswith((".xlsx", ".xlsm")) or "spreadsheetml" in content_type:
         tables = xlsx_tables(await file.read())
+    elif filename.endswith(".eml") or content_type == "message/rfc822":
+        body_html, eml_attachments = _parse_eml(await file.read())
+        tables = extract_all_tables(body_html, eml_attachments)
     else:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Please upload a PDF or Excel (.xlsx/.xlsm) file",
+            detail="Please upload a PDF, Excel (.xlsx/.xlsm), or .eml file",
         )
 
     # No early "no table found" rejection here — a vendor format with no drawn table gridlines at
@@ -481,6 +584,9 @@ def _action_detail_text(row: dict) -> str:
     if role in ("TSI", "TA"):
         name = row.get("action_owner_name") or "—"
         return f"Pending with {vessel_owners.ROLE_DISPLAY_NAMES[role]} ({name})"
+    if role == "PIR":
+        name = row.get("action_owner_name") or "—"
+        return f"Pending with PIR ({name})"
     if role == "AMNS_INTERNAL":
         return "With AMNS internal approver"
     if role == "COMPLETED":

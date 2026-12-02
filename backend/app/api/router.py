@@ -7,6 +7,7 @@ from app.api.routes import (
     auth,
     dashboard,
     dd_tracker,
+    directory,
     import_export,
     invoice_registrations,
     landing_reports,
@@ -52,3 +53,4 @@ api_router.include_router(import_export.router)
 api_router.include_router(users.router)
 api_router.include_router(dashboard.router)
 api_router.include_router(table_layout.router)
+api_router.include_router(directory.router)

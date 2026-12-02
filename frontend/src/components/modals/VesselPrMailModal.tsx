@@ -3,6 +3,8 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import DOMPurify from 'dompurify';
 import { api, ApiError } from '../../lib/api';
 import { formatPlainEmailBodyHtml } from '../../lib/emailBodyFormat';
+import { useDirectoryUserSearch } from '../../lib/useDirectoryUserSearch';
+import { DirectoryAutocompleteDropdown } from '../shared/DirectoryAutocompleteDropdown';
 import type {
   PreviewVesselPrReviewEmailResponse,
   SendVesselPrReviewEmailResponse,
@@ -11,6 +13,7 @@ import type {
 import { roleLabel } from '../../shared';
 
 import './VesselPrMailModal.css';
+import './PendingItemsMailModal.css';
 
 interface Props {
   vesselName: string;
@@ -214,13 +217,19 @@ export function VesselPrMailModal({ vesselName, prType, role = 'ALL', onClose, o
     },
   });
 
-  function handleAddToEmail() {
-    const val = toInput.trim();
+  const { results: toSuggestions } = useDirectoryUserSearch(toInput);
+  const { results: ccSuggestions } = useDirectoryUserSearch(ccInput);
+
+  function addToEmailValue(val: string) {
     if (!val) return;
     if (!toEmails.some((e) => e.toLowerCase() === val.toLowerCase())) {
       setToEmails([...toEmails, val]);
     }
     setToInput('');
+  }
+
+  function handleAddToEmail() {
+    addToEmailValue(toInput.trim());
   }
 
   function handleRemoveToEmail(emailToRemove: string) {
@@ -234,13 +243,16 @@ export function VesselPrMailModal({ vesselName, prType, role = 'ALL', onClose, o
     }
   }
 
-  function handleAddCcEmail() {
-    const val = ccInput.trim();
+  function addCcEmailValue(val: string) {
     if (!val) return;
     if (!ccEmails.some((e) => e.toLowerCase() === val.toLowerCase())) {
       setCcEmails([...ccEmails, val]);
     }
     setCcInput('');
+  }
+
+  function handleAddCcEmail() {
+    addCcEmailValue(ccInput.trim());
   }
 
   function handleRemoveCcEmail(emailToRemove: string) {
@@ -517,6 +529,7 @@ export function VesselPrMailModal({ vesselName, prType, role = 'ALL', onClose, o
                       onKeyDown={handleToKeyDown}
                       onBlur={handleAddToEmail}
                     />
+                    <DirectoryAutocompleteDropdown users={toSuggestions} exclude={toEmails} onSelect={addToEmailValue} />
                   </div>
                 </div>
 
@@ -572,6 +585,7 @@ export function VesselPrMailModal({ vesselName, prType, role = 'ALL', onClose, o
                       onKeyDown={handleCcKeyDown}
                       onBlur={handleAddCcEmail}
                     />
+                    <DirectoryAutocompleteDropdown users={ccSuggestions} exclude={ccEmails} onSelect={addCcEmailValue} />
                   </div>
                 </div>
 

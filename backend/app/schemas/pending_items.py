@@ -271,6 +271,41 @@ class PreviewVesselPrReviewEmailResponse(CamelModel):
     attachment_filename: str
 
 
+class VendorPaymentCurrencyTotal(CamelModel):
+    currency: str
+    paid_amount: Decimal
+    unpaid_amount: Decimal
+    total_amount: Decimal
+
+
+class VendorPaymentVendorRow(CamelModel):
+    vendor_name: str
+    invoice_count: int
+    paid_invoice_count: int
+    unpaid_invoice_count: int
+    currency_totals: list[VendorPaymentCurrencyTotal]
+    # The currency with the largest total_amount for this vendor, and paid_amount / total_amount
+    # (as a 0-100 percent) within just that currency — drives the Dashboard view's single paid/
+    # unpaid bar per vendor card. Deliberately NOT a cross-currency figure (no INR/USD conversion
+    # anywhere in this app); the Detailed view's per-currency columns are the source of truth.
+    primary_currency: str | None = None
+    paid_percent: float | None = None
+
+
+class VendorPaymentFleetTotals(CamelModel):
+    vendor_count: int
+    invoice_count: int
+    paid_invoice_count: int = 0
+    unpaid_invoice_count: int = 0
+    currency_totals: list[VendorPaymentCurrencyTotal]
+
+
+class VendorPaymentSummaryResponse(CamelModel):
+    fleet: str  # "amns" | "other"
+    vendors: list[VendorPaymentVendorRow]
+    totals: VendorPaymentFleetTotals
+
+
 class SendVesselPrReviewEmailResponse(CamelModel):
     sent: bool
     vessel_name: str

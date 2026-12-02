@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type DragEvent, type FormEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../../lib/api';
 import type { SoaLineItem } from '../../shared';
@@ -49,8 +49,38 @@ export function SoaManualUploadModal({ items, onClose }: Props) {
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<UploadResult | null>(null);
+  const [isDragOver, setIsDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const queryClient = useQueryClient();
+
+  const ACCEPTED_EXTENSIONS = ['.pdf', '.xlsx', '.xlsm', '.eml'];
+
+  function acceptFile(candidate: File | undefined | null) {
+    if (!candidate) return;
+    const name = candidate.name.toLowerCase();
+    if (!ACCEPTED_EXTENSIONS.some((ext) => name.endsWith(ext))) {
+      setError('Please choose a PDF, Excel (.xlsx/.xlsm), or .eml file');
+      return;
+    }
+    setError(null);
+    setFile(candidate);
+  }
+
+  function handleDragOver(e: DragEvent<HTMLDivElement>) {
+    e.preventDefault();
+    setIsDragOver(true);
+  }
+
+  function handleDragLeave(e: DragEvent<HTMLDivElement>) {
+    e.preventDefault();
+    setIsDragOver(false);
+  }
+
+  function handleDrop(e: DragEvent<HTMLDivElement>) {
+    e.preventDefault();
+    setIsDragOver(false);
+    acceptFile(e.dataTransfer.files?.[0]);
+  }
 
   const isNewVendor = selectedVendor === NEW_VENDOR_VALUE;
 
@@ -157,14 +187,33 @@ export function SoaManualUploadModal({ items, onClose }: Props) {
               </div>
 
               <div className="field" style={{ marginTop: 14 }}>
-                <label>SOA File (PDF or Excel)</label>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".pdf,.xlsx,.xlsm,application/pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                  onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-                  required
-                />
+                <label>SOA File (PDF, Excel, or .eml)</label>
+                <div
+                  className={`soa-upload-dropzone${isDragOver ? ' drag-over' : ''}`}
+                  onDragOver={handleDragOver}
+                  onDragLeave={handleDragLeave}
+                  onDrop={handleDrop}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".pdf,.xlsx,.xlsm,.eml,application/pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,message/rfc822"
+                    onChange={(e) => acceptFile(e.target.files?.[0])}
+                    style={{ display: 'none' }}
+                  />
+                  {file ? (
+                    <p className="soa-upload-dropzone-filename">{file.name}</p>
+                  ) : (
+                    <>
+                      <p>Drag & drop a file here, or click to browse</p>
+                      <p style={{ margin: '4px 0 0', fontSize: 12, color: 'var(--color-text-muted)' }}>
+                        A vendor's own SOA email saved as .eml works too — most SOAs live in the
+                        email body, not an attachment.
+                      </p>
+                    </>
+                  )}
+                </div>
               </div>
 
               {error && <p className="form-error" style={{ marginTop: 14 }}>{error}</p>}
