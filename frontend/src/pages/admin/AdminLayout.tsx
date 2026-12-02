@@ -1,17 +1,66 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useRole } from '../../auth/useRole';
 import './AdminLayout.css';
 
 const ShieldIcon = () => (
-  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
     <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
   </svg>
 );
 
-const ChevronLeftIcon = () => (
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-    <polyline points="15 18 9 12 15 6" />
+const ArrowLeftIcon = () => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+    <line x1="19" y1="12" x2="5" y2="12" />
+    <polyline points="12 19 5 12 12 5" />
+  </svg>
+);
+
+const UsersIcon = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+    <circle cx="9" cy="7" r="4" />
+    <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+    <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+  </svg>
+);
+
+const ShipIcon = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M2 21c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 2.5 0 2.5 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1" />
+    <path d="M19.38 20A11.6 11.6 0 0 0 21 14l-9-4-9 4c0 2.9.94 5.34 2.81 7.76" />
+    <path d="M19 13V7a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v6" />
+    <path d="M12 2v3" />
+  </svg>
+);
+
+const LinkIcon = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+    <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+  </svg>
+);
+
+const BuildingIcon = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <rect x="4" y="2" width="16" height="20" rx="2" ry="2" />
+    <path d="M9 22v-4h6v4" />
+    <path d="M8 6h.01" />
+    <path d="M16 6h.01" />
+    <path d="M12 6h.01" />
+    <path d="M12 10h.01" />
+    <path d="M12 14h.01" />
+    <path d="M16 10h.01" />
+    <path d="M16 14h.01" />
+    <path d="M8 10h.01" />
+    <path d="M8 14h.01" />
+  </svg>
+);
+
+const MailIcon = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <rect x="2" y="4" width="20" height="16" rx="2" />
+    <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
   </svg>
 );
 
@@ -30,10 +79,33 @@ const CloseIcon = () => (
   </svg>
 );
 
+interface NavGroup {
+  label: string;
+  items: { to: string; label: string; icon: ReactNode }[];
+}
+
+const NAV_GROUPS: NavGroup[] = [
+  {
+    label: 'Access & Fleet',
+    items: [
+      { to: '/admin/users', label: 'All Users', icon: <UsersIcon /> },
+      { to: '/admin/vessels', label: 'All Vessels', icon: <ShipIcon /> },
+    ],
+  },
+  {
+    label: 'Vendors & Alerts',
+    items: [
+      { to: '/admin/vendor-mapping', label: 'Vendor Mapping', icon: <LinkIcon /> },
+      { to: '/admin/vendors', label: 'All Vendors', icon: <BuildingIcon /> },
+      { to: '/admin/owner-recipients', label: 'Owner Recipients', icon: <MailIcon /> },
+    ],
+  },
+];
+
 function AdminSidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
   return (
     <aside id="admin-sidebar" className={`admin-sidebar${open ? ' open' : ''}`} aria-label="Admin navigation">
-      {/* Header */}
+      {/* Brand header */}
       <div className="admin-sidebar-header">
         <div className="admin-sidebar-icon">
           <ShieldIcon />
@@ -47,29 +119,40 @@ function AdminSidebar({ open, onClose }: { open: boolean; onClose: () => void })
         </button>
       </div>
 
-      {/* Back link */}
-      <NavLink to="/tracker" className="admin-back-link" onClick={onClose}>
-        <ChevronLeftIcon />
-        Back to App
-      </NavLink>
+      {/* Subtle return link */}
+      <div className="admin-back-wrap">
+        <NavLink to="/tracker" className="admin-back-link" onClick={onClose}>
+          <ArrowLeftIcon />
+          <span>Back to Tracker</span>
+        </NavLink>
+      </div>
 
-      {/* Nav sections */}
-      <div className="admin-nav-sections" onClick={onClose}>
-        <NavLink to="/admin/users" end className={({ isActive }) => `admin-nav-link${isActive ? ' active' : ''}`}>
-          All Users
-        </NavLink>
-        <NavLink to="/admin/vessels" end className={({ isActive }) => `admin-nav-link${isActive ? ' active' : ''}`}>
-          All Vessels
-        </NavLink>
-        <NavLink to="/admin/vendor-mapping" end className={({ isActive }) => `admin-nav-link${isActive ? ' active' : ''}`}>
-          Vendor Mapping
-        </NavLink>
-        <NavLink to="/admin/vendors" end className={({ isActive }) => `admin-nav-link${isActive ? ' active' : ''}`}>
-          All Vendors
-        </NavLink>
-        <NavLink to="/admin/owner-recipients" end className={({ isActive }) => `admin-nav-link${isActive ? ' active' : ''}`}>
-          Owner Recipients
-        </NavLink>
+      {/* Grouped navigation */}
+      <nav className="admin-nav-sections" aria-label="Admin sections" onClick={onClose}>
+        {NAV_GROUPS.map((group) => (
+          <div key={group.label} className="admin-nav-group">
+            <div className="admin-nav-group-label">{group.label}</div>
+            <div className="admin-nav-group-items">
+              {group.items.map((item) => (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  end
+                  className={({ isActive }) => `admin-nav-link${isActive ? ' active' : ''}`}
+                >
+                  <span className="admin-nav-icon">{item.icon}</span>
+                  <span className="admin-nav-text">{item.label}</span>
+                </NavLink>
+              ))}
+            </div>
+          </div>
+        ))}
+      </nav>
+
+      {/* Quiet footer */}
+      <div className="admin-sidebar-footer">
+        <span className="admin-sidebar-footer-dot" />
+        <span>Administrator Console</span>
       </div>
     </aside>
   );

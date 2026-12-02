@@ -1,7 +1,7 @@
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.api.deps import get_current_user, require_roles
 from app.core.enums import AuditAction, AuditEntityType, UserRole
@@ -14,14 +14,14 @@ from app.services.audit import diff_fields, write_audit_log
 router = APIRouter(prefix="/vessels", tags=["vessels"])
 
 
-def _validate_assigned_ta(db: Session, assigned_ta_id: uuid.UUID | None) -> None:
-    if assigned_ta_id is None:
+def _validate_assigned_owner(db: Session, user_id: uuid.UUID | None, expected_rank: str) -> None:
+    if user_id is None:
         return
-    ta = db.get(User, assigned_ta_id)
-    if not ta or not ta.is_active or ta.role not in (UserRole.ADMIN, UserRole.EDITOR):
+    owner = db.get(User, user_id)
+    if not owner or not owner.is_active or owner.rank != expected_rank:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Assigned TA must be an active Admin or Editor user",
+            detail=f"Assigned {expected_rank} must be an active user with {expected_rank} rank",
         )
 
 
@@ -31,7 +31,7 @@ def list_vessels(
     _: User = Depends(get_current_user),
     include_inactive: bool = Query(default=False),
 ) -> list[VesselOut]:
-    query = db.query(Vessel)
+    query = db.query(Vessel).options(joinedload(Vessel.assigned_tsi), joinedload(Vessel.assigned_ta))
     if not include_inactive:
         query = query.filter(Vessel.is_active.is_(True))
     return [VesselOut.from_vessel(v) for v in query.order_by(Vessel.name).all()]
@@ -47,7 +47,16 @@ def create_vessel(
     if existing:
         return VesselOut.from_vessel(existing)
 
-    vessel = Vessel(name=payload.name, imo_number=payload.imo_number, created_by=current_user.id)
+    _validate_assigned_owner(db, payload.assigned_tsi_id, "TSI")
+    _validate_assigned_owner(db, payload.assigned_ta_id, "TA")
+
+    vessel = Vessel(
+        name=payload.name,
+        imo_number=payload.imo_number,
+        assigned_tsi_id=payload.assigned_tsi_id,
+        assigned_ta_id=payload.assigned_ta_id,
+        created_by=current_user.id,
+    )
     db.add(vessel)
     db.flush()
 
@@ -79,8 +88,10 @@ def update_vessel(
     if updates.get("name") and updates["name"] != vessel.name:
         if db.query(Vessel).filter(Vessel.name == updates["name"], Vessel.id != vessel_id).first():
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"'{updates['name']}' already exists")
-    if "assigned_ta_id" in updates:
-        _validate_assigned_ta(db, updates["assigned_ta_id"])
+    if "assigned_tsi_id" in updates and updates["assigned_tsi_id"] != vessel.assigned_tsi_id:
+        _validate_assigned_owner(db, updates["assigned_tsi_id"], "TSI")
+    if "assigned_ta_id" in updates and updates["assigned_ta_id"] != vessel.assigned_ta_id:
+        _validate_assigned_owner(db, updates["assigned_ta_id"], "TA")
 
     if updates:
         before = {field: getattr(vessel, field) for field in updates}

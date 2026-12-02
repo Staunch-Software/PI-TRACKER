@@ -1,191 +1,120 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useSearchParams } from 'react-router-dom';
 import { api, ApiError } from '../../lib/api';
 import { DEPARTMENT_LABELS, Department, type VendorMapping, type VendorMappingHealthCheck } from '../../shared';
 import { ConfirmDialog } from '../../components/modals/ConfirmDialog';
 import { VendorMappingModal } from '../../components/modals/VendorMappingModal';
 import { VendorMappingImportWizardModal } from '../../components/modals/VendorMappingImportWizardModal';
-import { TrashIcon } from '../../components/common/TrashIcon';
 import { EditIcon } from '../../components/common/EditIcon';
 import { SearchIcon } from '../../components/common/SearchIcon';
 import { Toast } from '../../components/common/Toast';
+import { ModernDropdown, type ModernDropdownOption } from '../../components/common/ModernDropdown';
 import { formatDate } from '../../lib/format';
 
-interface DropdownOption {
-  value: string;
-  label: string;
-}
+import './AdminUsersPage.css';
+import './AdminVesselsPage.css';
 
-function DepartmentFilterDropdown({
-  value,
-  onChange,
-  options,
-}: {
-  value: string;
-  onChange: (value: string) => void;
-  options: DropdownOption[];
-}) {
-  const [open, setOpen] = useState(false);
-  const [activeIndex, setActiveIndex] = useState(0);
-  const [pos, setPos] = useState<{
-    left: number;
-    width: number;
-    maxHeight: number;
-    top?: number;
-    bottom?: number;
-  } | null>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
-  const selected = options.find((o) => o.value === value) ?? options[0];
-
-  function updatePosition() {
-    const el = triggerRef.current;
-    if (!el) return;
-    const r = el.getBoundingClientRect();
-    const spaceBelow = window.innerHeight - r.bottom - 12;
-    const spaceAbove = r.top - 12;
-    // Prefer opening downward (like a native select); only flip up when there is almost no room below.
-    const openUp = spaceBelow < 100 && spaceAbove > spaceBelow;
-    setPos({
-      left: r.left,
-      width: r.width,
-      maxHeight: Math.min(280, openUp ? spaceAbove : spaceBelow),
-      ...(openUp ? { bottom: window.innerHeight - r.top + 4 } : { top: r.bottom + 4 }),
-    });
-  }
-
-  function openPanel() {
-    const idx = options.findIndex((o) => o.value === value);
-    setActiveIndex(idx >= 0 ? idx : 0);
-    setOpen(true);
-  }
-
-  function choose(v: string) {
-    onChange(v);
-    setOpen(false);
-    triggerRef.current?.focus();
-  }
-
-  useLayoutEffect(() => {
-    if (open) updatePosition();
-    else setPos(null);
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    function onDown(e: MouseEvent) {
-      const t = e.target as Node;
-      if (!triggerRef.current?.contains(t) && !panelRef.current?.contains(t)) setOpen(false);
-    }
-    function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        setOpen(false);
-        triggerRef.current?.focus();
-      }
-    }
-    document.addEventListener('mousedown', onDown);
-    document.addEventListener('keydown', onKey);
-    window.addEventListener('resize', updatePosition);
-    window.addEventListener('scroll', updatePosition, true);
-    return () => {
-      document.removeEventListener('mousedown', onDown);
-      document.removeEventListener('keydown', onKey);
-      window.removeEventListener('resize', updatePosition);
-      window.removeEventListener('scroll', updatePosition, true);
-    };
-  }, [open]);
-
-  // Bring the selected/active row into view whenever the panel opens or the active row changes.
-  useEffect(() => {
-    if (!open || !pos) return;
-    panelRef.current
-      ?.querySelector<HTMLElement>('[data-active="true"]')
-      ?.scrollIntoView({ block: 'nearest' });
-  }, [open, activeIndex, pos !== null]);
-
-  function handleTriggerKeyDown(e: React.KeyboardEvent) {
-    if (!open) {
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        e.preventDefault();
-        openPanel();
-      }
-      return;
-    }
-    if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      setActiveIndex((i) => Math.min(i + 1, options.length - 1));
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      setActiveIndex((i) => Math.max(i - 1, 0));
-    } else if (e.key === 'Enter') {
-      e.preventDefault();
-      choose(options[activeIndex].value);
-    }
-  }
-
+/* ── Clean SVG Icons (Zero Emojis) ── */
+function LinkIcon() {
   return (
-    <>
-      <button
-        type="button"
-        ref={triggerRef}
-        className={`mailbox-dropdown-trigger${open ? ' open' : ''}`}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        onClick={() => (open ? setOpen(false) : openPanel())}
-        onKeyDown={handleTriggerKeyDown}
-      >
-        <span className="mailbox-dropdown-value">{selected?.label}</span>
-        <svg className="mailbox-dropdown-caret" width="14" height="14" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-          <path d="M5 7.5l5 5 5-5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      </button>
-      {open &&
-        pos &&
-        createPortal(
-          <div
-            ref={panelRef}
-            className="mailbox-dropdown-panel"
-            role="listbox"
-            style={{
-              left: pos.left,
-              width: pos.width,
-              maxHeight: pos.maxHeight,
-              top: pos.top,
-              bottom: pos.bottom,
-            }}
-          >
-            {options.map((o, i) => (
-              <div
-                key={o.value || 'none'}
-                role="option"
-                aria-selected={o.value === value}
-                data-active={i === activeIndex}
-                className={`mailbox-dropdown-option${o.value === value ? ' selected' : ''}${i === activeIndex ? ' active' : ''}`}
-                onMouseEnter={() => setActiveIndex(i)}
-                onClick={() => choose(o.value)}
-              >
-                {o.label}
-              </div>
-            ))}
-          </div>,
-          document.body,
-        )}
-    </>
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+      <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+    </svg>
   );
 }
 
+function CheckCircleIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+      <polyline points="22 4 12 14.01 9 11.01" />
+    </svg>
+  );
+}
+
+function LayersIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <polygon points="12 2 2 7 12 12 22 7 12 2" />
+      <polyline points="2 17 12 22 22 17" />
+      <polyline points="2 12 12 17 22 12" />
+    </svg>
+  );
+}
+
+function AlertTriangleIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+      <line x1="12" y1="9" x2="12" y2="13" />
+      <line x1="12" y1="17" x2="12.01" y2="17" />
+    </svg>
+  );
+}
+
+function UploadIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+      <polyline points="17 8 12 3 7 8" />
+      <line x1="12" y1="3" x2="12" y2="15" />
+    </svg>
+  );
+}
+
+function CloseIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+      <line x1="18" y1="6" x2="6" y2="18" />
+      <line x1="6" y1="6" x2="18" y2="18" />
+    </svg>
+  );
+}
+
+function StatusToggleIcon({ active }: { active: boolean }) {
+  return active ? (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="12" r="10" />
+      <line x1="4.93" y1="4.93" x2="19.07" y2="19.07" />
+    </svg>
+  ) : (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <polyline points="23 4 23 10 17 10" />
+      <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+    </svg>
+  );
+}
+
+const DEPT_CLASS: Record<Department, string> = {
+  [Department.TECHNICAL]: 'technical',
+  [Department.MANNING]: 'manning',
+};
+
+const DEPARTMENT_OPTIONS: ModernDropdownOption[] = [
+  { value: 'ALL', label: 'All Departments' },
+  ...Object.values(Department).map((d) => ({
+    value: d,
+    label: DEPARTMENT_LABELS[d],
+    badge: <span className={`dept-pill ${DEPT_CLASS[d]}`}>{DEPARTMENT_LABELS[d]}</span>,
+  })),
+];
+
+const STATUS_OPTIONS: ModernDropdownOption[] = [
+  { value: 'ALL', label: 'All Statuses' },
+  { value: 'ACTIVE', label: 'Active Only' },
+  { value: 'INACTIVE', label: 'Inactive Only' },
+];
+
 export function AdminVendorMappingPage() {
-  const [searchParams, setSearchParams] = useSearchParams();
   const [modalMapping, setModalMapping] = useState<VendorMapping | null>(null);
   const [isAdding, setIsAdding] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
   const [confirmMapping, setConfirmMapping] = useState<VendorMapping | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
-  const [department, setDepartment] = useState<Department | 'ALL'>('ALL');
+  const [department, setDepartment] = useState<string>('ALL');
+  const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const queryClient = useQueryClient();
 
   const mappingsQuery = useQuery({
@@ -193,15 +122,42 @@ export function AdminVendorMappingPage() {
     queryFn: () => api.get<VendorMapping[]>('/vendor-mapping?include_inactive=true'),
   });
 
-  // Permanent fix for the "Manning vendor mapped but spelled slightly differently from what
-  // SmartPAL actually scraped" class of bug (e.g. "Manish travels" vs SmartPAL's real "Manish
-  // Travels & Tours") — surfaces every active mapping with zero matching PIR invoices, plus
-  // fuzzy-suggested real PIR vendor names to rename to, so this gets caught proactively instead
-  // of relying on someone noticing a misclassified invoice by chance.
+  // Surfaces every active Manning mapping with zero matching PIR invoices plus fuzzy-suggested
+  // real PIR vendor names so spelling mismatches get caught proactively.
   const healthQuery = useQuery({
     queryKey: ['vendor-mapping-health'],
     queryFn: () => api.get<VendorMappingHealthCheck>('/vendor-mapping/health-check'),
   });
+
+  const allMappings = mappingsQuery.data ?? [];
+
+  const stats = useMemo(() => {
+    return {
+      total: allMappings.length,
+      active: allMappings.filter((m) => m.active).length,
+      technical: allMappings.filter((m) => m.department === Department.TECHNICAL).length,
+      manning: allMappings.filter((m) => m.department === Department.MANNING).length,
+      unmatched: healthQuery.data?.unmatchedCount ?? 0,
+    };
+  }, [allMappings, healthQuery.data]);
+
+  const filtered = useMemo(() => {
+    return allMappings.filter((m) => {
+      if (department !== 'ALL' && m.department !== department) return false;
+      if (statusFilter === 'ACTIVE' && !m.active) return false;
+      if (statusFilter === 'INACTIVE' && m.active) return false;
+      if (search && !m.vendorName.toLowerCase().includes(search.toLowerCase().trim())) return false;
+      return true;
+    });
+  }, [allMappings, department, statusFilter, search]);
+
+  const hasActiveFilters = search !== '' || department !== 'ALL' || statusFilter !== 'ALL';
+
+  function resetFilters() {
+    setSearch('');
+    setDepartment('ALL');
+    setStatusFilter('ALL');
+  }
 
   const deactivateMutation = useMutation({
     mutationFn: (mapping: VendorMapping) =>
@@ -224,16 +180,10 @@ export function AdminVendorMappingPage() {
     },
   });
 
-  function handleDelete(mapping: VendorMapping) {
+  function handleToggleStatus(mapping: VendorMapping) {
     setActionError(null);
     setConfirmMapping(mapping);
   }
-
-  const filtered = (mappingsQuery.data ?? []).filter((m) => {
-    if (department !== 'ALL' && m.department !== department) return false;
-    if (search && !m.vendorName.toLowerCase().includes(search.toLowerCase())) return false;
-    return true;
-  });
 
   return (
     <>
@@ -242,137 +192,261 @@ export function AdminVendorMappingPage() {
           <div className="admin-title-row">
             <h1 className="admin-page-title">Vendor Mapping</h1>
             <div className="admin-page-count">
-              <span className="count-number">{mappingsQuery.data ? filtered.length : 0}</span>
-              <span className="count-label">Vendor Mappings</span>
+              <span className="count-number">{filtered.length}</span>
+              <span className="count-label">{hasActiveFilters ? 'Filtered Mappings' : 'Total Mappings'}</span>
             </div>
           </div>
+          <p className="admin-page-subtitle">
+            Map supplier names to PIR departments (Technical &amp; Manning) and detect spelling mismatches.
+          </p>
         </div>
         <div className="admin-btn-group">
-          <button className="admin-btn-secondary" onClick={() => setIsImporting(true)}>
-            ⇧ Import from Excel
+          <button className="admin-btn-secondary admin-btn-icon" onClick={() => setIsImporting(true)}>
+            <UploadIcon />
+            <span>Import Excel</span>
           </button>
           <button className="admin-btn-primary" onClick={() => setIsAdding(true)}>
-            + Add New Vendor
+            <span style={{ fontSize: 16, lineHeight: 1 }}>+</span> Add Mapping
           </button>
         </div>
       </div>
 
       <div className="admin-page-body">
-
-      {/* Mapping health check — see healthQuery comment above. Default expanded via native
-          <details>/<summary>, same pattern PIRPage.tsx already uses for collapsible sections. */}
-      {healthQuery.data && healthQuery.data.unmatchedCount > 0 && (
-        <details
-          className="admin-health-card"
-          open
-        >
-          <summary className="admin-health-summary">
-            {healthQuery.data.unmatchedCount} Manning mapping{healthQuery.data.unmatchedCount === 1 ? '' : 's'} with no matching PIR invoices — possible spelling mismatch
-          </summary>
-          <div className="admin-health-content">
-            <p style={{ marginTop: 0, fontSize: 13, color: '#991B1B', opacity: 0.8 }}>
-              Zero matches isn't necessarily a problem — the vendor may just have no open PIR invoices right now.
-              Suggestions below are fuzzy-matched real PIR vendor names; review before applying.
-            </p>
-            {healthQuery.data.issues.map((issue) => (
-              <div
-                key={issue.mappingId}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  flexWrap: 'wrap',
-                  gap: 8,
-                  padding: '12px 0',
-                  borderTop: '1px solid rgba(252, 165, 165, 0.5)',
-                }}
-              >
-                <strong style={{ fontSize: 13, color: '#7F1D1D' }}>{issue.vendorName}</strong>
-                <span style={{ fontSize: 12, opacity: 0.7 }}>({DEPARTMENT_LABELS[issue.department]})</span>
-                {issue.candidates.length === 0 ? (
-                  <span style={{ fontSize: 12, opacity: 0.7 }}>— no similar PIR vendor found</span>
-                ) : (
-                  issue.candidates.map((c) => (
-                    <button
-                      key={c.vendorName}
-                      type="button"
-                      className="admin-btn-secondary"
-                      style={{ fontSize: 12, padding: '4px 10px', height: 'auto', background: '#FFFFFF', borderColor: '#FCA5A5' }}
-                      disabled={renameMutation.isPending}
-                      onClick={() => renameMutation.mutate({ mappingId: issue.mappingId, vendorName: c.vendorName })}
-                      title={`Rename this mapping to exactly match the real PIR vendor name`}
-                    >
-                      Rename to "{c.vendorName}" ({c.invoiceCount})
-                    </button>
-                  ))
-                )}
-              </div>
-            ))}
+        {/* Quick Stats Strip */}
+        <div className="user-stats-strip">
+          <div className="user-stat-card">
+            <div className="user-stat-icon-wrap" style={{ background: '#EFF6FF', color: '#2563EB' }}>
+              <LayersIcon />
+            </div>
+            <div>
+              <div className="user-stat-val">{stats.total}</div>
+              <div className="user-stat-lbl">Total Mappings</div>
+            </div>
           </div>
-        </details>
-      )}
 
-      <div className="toolbar-row" style={{ marginBottom: 14 }}>
-        <div className="search-wrap">
-          <SearchIcon />
-          <input
-            type="search"
-            placeholder="Search vendor name…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
+          <div className="user-stat-card">
+            <div className="user-stat-icon-wrap" style={{ background: '#DCFCE7', color: '#16A34A' }}>
+              <CheckCircleIcon />
+            </div>
+            <div>
+              <div className="user-stat-val" style={{ color: '#16A34A' }}>{stats.active}</div>
+              <div className="user-stat-lbl">Active</div>
+            </div>
+          </div>
+
+          <div className="user-stat-card">
+            <div className="user-stat-icon-wrap" style={{ background: '#FAF5FF', color: '#6D28D9' }}>
+              <LinkIcon />
+            </div>
+            <div>
+              <div className="user-stat-val" style={{ color: '#6D28D9' }}>{stats.manning}</div>
+              <div className="user-stat-lbl">Manning</div>
+            </div>
+          </div>
+
+          <div className="user-stat-card">
+            <div className="user-stat-icon-wrap" style={{ background: '#EFF6FF', color: '#1E40AF' }}>
+              <LinkIcon />
+            </div>
+            <div>
+              <div className="user-stat-val" style={{ color: '#1E40AF' }}>{stats.technical}</div>
+              <div className="user-stat-lbl">Technical</div>
+            </div>
+          </div>
+
+          <div className="user-stat-card">
+            <div
+              className="user-stat-icon-wrap"
+              style={{
+                background: stats.unmatched > 0 ? '#FEF3C7' : '#F1F5F9',
+                color: stats.unmatched > 0 ? '#D97706' : '#64748B',
+              }}
+            >
+              <AlertTriangleIcon />
+            </div>
+            <div>
+              <div className="user-stat-val" style={{ color: stats.unmatched > 0 ? '#D97706' : '#64748B' }}>
+                {stats.unmatched}
+              </div>
+              <div className="user-stat-lbl">Health Alerts</div>
+            </div>
+          </div>
         </div>
-        <DepartmentFilterDropdown
-          value={department}
-          onChange={(v) => setDepartment(v as Department | 'ALL')}
-          options={[
-            { value: 'ALL', label: 'All departments' },
-            ...Object.values(Department).map((d) => ({ value: d, label: DEPARTMENT_LABELS[d] })),
-          ]}
-        />
-      </div>
 
-      <div className="admin-card admin-table-wrapper">
-        <table className="admin-table">
-          <thead>
-            <tr>
-              <th>Vendor Name</th>
-              <th>Department</th>
-              <th>Active</th>
-              <th>Created</th>
-              <th style={{ textAlign: 'center' }}>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {filtered.map((m) => (
-              <tr key={m.id}>
-                <td>{m.vendorName}</td>
-                <td>{DEPARTMENT_LABELS[m.department]}</td>
-                <td>
-                  <span className={`admin-badge ${m.active ? 'active' : 'inactive'}`}>
-                    {m.active ? 'Active' : 'Inactive'}
-                  </span>
-                </td>
-                <td>{formatDate(m.createdAt)}</td>
-                <td style={{ textAlign: 'center' }}>
-                  <div className="admin-row-actions">
-                    <button className="admin-action-btn" title="Edit" onClick={() => setModalMapping(m)}>
-                      <EditIcon />
-                    </button>
-                    <button
-                      className={`admin-action-btn${m.active ? ' danger' : ''}`}
-                      title={m.active ? 'Deactivate' : 'Reactivate'}
-                      onClick={() => handleDelete(m)}
-                      disabled={deactivateMutation.isPending}
-                    >
-                      {m.active ? <TrashIcon /> : '↺'}
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+        {/* Mapping Health Check Banner */}
+        {healthQuery.data && healthQuery.data.unmatchedCount > 0 && (
+          <details className="admin-health-banner">
+            <summary>
+              <span className="admin-health-summary-left">
+                <AlertTriangleIcon />
+                <span>
+                  {healthQuery.data.unmatchedCount} Manning mapping{healthQuery.data.unmatchedCount === 1 ? '' : 's'} with no matching PIR invoices — possible spelling mismatch
+                </span>
+              </span>
+              <span className="admin-health-toggle-hint">Review suggestions</span>
+            </summary>
+            <div className="admin-health-banner-body">
+              <p style={{ margin: '0 0 8px', fontSize: 12.5, color: '#991B1B', lineHeight: 1.45 }}>
+                Zero matches isn&apos;t necessarily a problem — the vendor may simply have no open PIR invoices right now.
+                Suggestions below are fuzzy-matched real PIR vendor names; review before applying.
+              </p>
+              {healthQuery.data.issues.map((issue) => (
+                <div key={issue.mappingId} className="admin-health-issue-row">
+                  <strong style={{ fontSize: 13, color: '#7F1D1D' }}>{issue.vendorName}</strong>
+                  <span className={`dept-pill ${DEPT_CLASS[issue.department]}`}>{DEPARTMENT_LABELS[issue.department]}</span>
+                  {issue.candidates.length === 0 ? (
+                    <span style={{ fontSize: 12, color: '#991B1B', opacity: 0.75 }}>— no similar PIR vendor found</span>
+                  ) : (
+                    issue.candidates.map((c) => (
+                      <button
+                        key={c.vendorName}
+                        type="button"
+                        className="admin-btn-secondary"
+                        style={{ fontSize: 12, padding: '4px 10px', height: 'auto', background: '#FFFFFF', borderColor: '#FCA5A5' }}
+                        disabled={renameMutation.isPending}
+                        onClick={() => renameMutation.mutate({ mappingId: issue.mappingId, vendorName: c.vendorName })}
+                        title="Rename this mapping to match the real PIR vendor name"
+                      >
+                        Rename to &ldquo;{c.vendorName}&rdquo; ({c.invoiceCount})
+                      </button>
+                    ))
+                  )}
+                </div>
+              ))}
+            </div>
+          </details>
+        )}
+
+        {/* Search & Filter Toolbar */}
+        <div className="user-toolbar">
+          <div className="user-search-wrap">
+            <span className="user-search-icon">
+              <SearchIcon />
+            </span>
+            <input
+              type="text"
+              className="user-search-input"
+              placeholder="Search mapped vendor name…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            {search && (
+              <button
+                type="button"
+                className="user-search-clear"
+                onClick={() => setSearch('')}
+                title="Clear search"
+                aria-label="Clear search"
+              >
+                <CloseIcon />
+              </button>
+            )}
+          </div>
+
+          <div className="user-filters-group">
+            <ModernDropdown
+              options={DEPARTMENT_OPTIONS}
+              value={department}
+              onChange={setDepartment}
+              ariaLabel="Filter by department"
+            />
+            <ModernDropdown
+              options={STATUS_OPTIONS}
+              value={statusFilter}
+              onChange={setStatusFilter}
+              align="right"
+              ariaLabel="Filter by status"
+            />
+            {hasActiveFilters && (
+              <button type="button" className="user-reset-filters-btn" onClick={resetFilters}>
+                Reset Filters
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Table Card */}
+        <div className="admin-card admin-table-wrapper">
+          {filtered.length === 0 ? (
+            <div className="user-empty-state">
+              <div className="user-empty-state-icon">
+                <SearchIcon />
+              </div>
+              <div className="user-empty-state-title">No matching vendor mappings found</div>
+              <div className="user-empty-state-desc">
+                {hasActiveFilters
+                  ? 'Try adjusting your search or department/status filters.'
+                  : 'No vendor mappings have been configured yet.'}
+              </div>
+              {hasActiveFilters && (
+                <button type="button" className="admin-btn-secondary" onClick={resetFilters}>
+                  Clear All Filters
+                </button>
+              )}
+            </div>
+          ) : (
+            <table className="admin-table">
+              <thead>
+                <tr>
+                  <th>Vendor Name</th>
+                  <th>Department</th>
+                  <th>Status</th>
+                  <th>Created</th>
+                  <th style={{ textAlign: 'center', width: 110 }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((m) => (
+                  <tr key={m.id}>
+                    <td>
+                      <div className="vessel-identity-cell">
+                        <div className="admin-entity-avatar mapping">
+                          <LinkIcon />
+                        </div>
+                        <span className="vessel-name-title">{m.vendorName}</span>
+                      </div>
+                    </td>
+                    <td>
+                      <span className={`dept-pill ${DEPT_CLASS[m.department]}`}>
+                        {DEPARTMENT_LABELS[m.department]}
+                      </span>
+                    </td>
+                    <td>
+                      <span className={`user-status-pill ${m.active ? 'active' : 'inactive'}`}>
+                        <span className="user-status-dot" />
+                        {m.active ? 'Active' : 'Inactive'}
+                      </span>
+                    </td>
+                    <td style={{ color: '#64748B', fontSize: 12.5 }}>{formatDate(m.createdAt)}</td>
+                    <td>
+                      <div className="user-actions-group" style={{ justifyContent: 'center' }}>
+                        <button
+                          type="button"
+                          className="btn-user-action edit"
+                          title={`Edit ${m.vendorName}`}
+                          aria-label={`Edit ${m.vendorName}`}
+                          onClick={() => setModalMapping(m)}
+                        >
+                          <EditIcon />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-user-action status-toggle"
+                          title={m.active ? `Deactivate ${m.vendorName}` : `Reactivate ${m.vendorName}`}
+                          aria-label={m.active ? `Deactivate ${m.vendorName}` : `Reactivate ${m.vendorName}`}
+                          onClick={() => handleToggleStatus(m)}
+                          disabled={deactivateMutation.isPending}
+                        >
+                          <StatusToggleIcon active={m.active} />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
       </div>
 
       {(isAdding || modalMapping) && (

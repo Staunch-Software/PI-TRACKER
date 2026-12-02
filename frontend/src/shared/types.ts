@@ -25,8 +25,11 @@ export interface Vessel {
   name: string;
   imoNumber: string | null;
   isActive: boolean;
-  // The Editor/Admin user responsible for this vessel — used as the "from" mailbox for the
-  // automated vendor-notice/owner-reminder emails; null falls back to a shared mailbox.
+  // Assigned TSI (Vessel Manager) & TA (Purchaser) users — drive Pending Items, SOA action-owner,
+  // and vessel-review emails; assignedTaId also supplies the "from" mailbox for PI reminders.
+  assignedTsiId: string | null;
+  assignedTsiName: string | null;
+  assignedTsiEmail: string | null;
   assignedTaId: string | null;
   assignedTaName: string | null;
   assignedTaEmail: string | null;

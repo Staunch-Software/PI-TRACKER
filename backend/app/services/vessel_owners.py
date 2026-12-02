@@ -1,31 +1,16 @@
 # ===========================================================================
 # backend/app/services/vessel_owners.py
 #
-# Shared vessel -> (TSI, TA) in-charge mapping, originally local to
-# api/routes/pending_items.py's _compute_pending_items. Factored out so other views that need the
-# same "who owns this right now" concept (e.g. the SOA vendor detail modal's action-owner column)
-# don't duplicate this list by hand — there is still no DB table for it (short, infrequently
-# changed list, provided by the user 2026-11-15).
+# Shared vessel -> (TSI, TA) in-charge lookup backed by the `vessels` and
+# `users` tables (`vessels.assigned_tsi_id` and `vessels.assigned_ta_id`),
+# configured via the Admin Vessels UI. Used by Pending Items and SOA action-owner
+# enrichment so both views always agree on who owns each vessel's items.
 # ===========================================================================
+from dataclasses import dataclass
 
-# Vessel -> (TSI, TA) assignment, provided by the user 2026-11-15. A vessel not in this mapping
-# has no known owner for either role.
-VESSEL_OWNERS: dict[str, tuple[str, str]] = {
-    "AMNSI MAXIMUS": ("Murtuza", "Sunil"),
-    "AMNSI STALLION": ("Murtuza", "Sunil"),
-    "GCL GANGA": ("Gaurav", "Jayasri"),
-    "GCL TAPI": ("Murtuza", "Bharath"),
-    "AM UMANG": ("Abhisek", "Gayathri"),
-    "AMNS TUFMAX": ("Abhinav", "Viswa"),
-    "AMNS POLAR": ("Abhinav", "Viswa"),
-    "GCL SARASWATI": ("Abhinav", "Bharath"),
-    "GCL FOS": ("Gaurav", "Bharath"),
-    "GCL SABARMATI": ("Pavan", "Bharath"),
-    "GCL YAMUNA": ("Gaurav", "Jayasri"),
-    "GCL NARMADA": ("Pavan", "Viswa"),
-    "AM KIRTI": ("Pavan", "Gayathri"),
-    "AM TARANG": ("Pavan", "Sunil"),
-}
+from sqlalchemy.orm import Session, joinedload
+
+from app.models.vessel import Vessel
 
 # Exact-match against vessel_name.strip().upper() — the 4 AMNS-fleet vessels whose "Approved"
 # SmartPAL invoices need the last_actioned_by check (see SmartpalInvoiceEntry.last_actioned_by
@@ -36,11 +21,81 @@ AMNS_VESSEL_NAMES_UPPER = {"AMNS POLAR", "AMNS TUFMAX", "AMNSI MAXIMUS", "AMNSI 
 ROLE_DISPLAY_NAMES = {"TSI": "Vessel Manager", "TA": "Purchaser"}
 
 
-def owner(vessel_name: str | None, pending_side_role: str) -> tuple[str, str | None]:
+@dataclass(frozen=True)
+class VesselOwnerInfo:
+    tsi_name: str | None
+    ta_name: str | None
+    tsi_email: str | None
+    ta_email: str | None
+
+
+def load_vessel_owners(db: Session) -> dict[str, VesselOwnerInfo]:
+    """Load canonical UPPER vessel_name -> VesselOwnerInfo from the DB."""
+    vessels = (
+        db.query(Vessel)
+        .options(joinedload(Vessel.assigned_tsi), joinedload(Vessel.assigned_ta))
+        .all()
+    )
+    owners: dict[str, VesselOwnerInfo] = {}
+    for vessel in vessels:
+        canon = (vessel.name or "").strip().upper()
+        if not canon:
+            continue
+        tsi = vessel.assigned_tsi
+        ta = vessel.assigned_ta
+        tsi_name = tsi.full_name.strip() if tsi and tsi.full_name and tsi.full_name.strip() else None
+        ta_name = ta.full_name.strip() if ta and ta.full_name and ta.full_name.strip() else None
+        tsi_email = tsi.email.strip() if tsi and tsi.email and tsi.email.strip() else None
+        ta_email = ta.email.strip() if ta and ta.email and ta.email.strip() else None
+        if tsi_name or ta_name:
+            owners[canon] = VesselOwnerInfo(
+                tsi_name=tsi_name,
+                ta_name=ta_name,
+                tsi_email=tsi_email,
+                ta_email=ta_email,
+            )
+    return owners
+
+
+def owner_from_map(
+    owners_map: dict[str, VesselOwnerInfo],
+    vessel_name: str | None,
+    pending_side_role: str,
+) -> tuple[str, str | None]:
     """pending_side_role is the role ('TSI' or 'TA') that owns the item while it's on the
     "pending" side of a stage; the other role owns it once that stage is approved. Returns
-    (owner_role, owner_name) — owner_name is None for a vessel outside VESSEL_OWNERS."""
-    tsi, ta = VESSEL_OWNERS.get((vessel_name or "").strip().upper(), (None, None))
+    (owner_role, owner_name) — owner_name is None for a vessel without an assigned owner."""
+    info = owners_map.get((vessel_name or "").strip().upper())
     if pending_side_role == "TSI":
-        return "TSI", tsi
-    return "TA", ta
+        return "TSI", info.tsi_name if info else None
+    return "TA", info.ta_name if info else None
+
+
+def matches_actor(
+    user_full_name: str | None,
+    user_email: str | None,
+    last_actioned_by: str | None,
+) -> bool:
+    """Match a SmartPAL last_actioned_by string against an assigned user's full_name/email.
+
+    Handles short vs full names (e.g. 'Viswa' vs 'Viswanathan Narayanan', 'Bharath' vs 'Bharat N')
+    without false positives across shared surnames (e.g. 'Jayasri Viswanathan').
+    """
+    if not last_actioned_by:
+        return False
+    actor = last_actioned_by.strip().lower()
+    if not actor:
+        return False
+    if user_full_name:
+        fn = user_full_name.strip().lower()
+        if fn and fn in actor:
+            return True
+        parts = fn.split()
+        first = parts[0] if parts else ""
+        if len(first) >= 3 and (first in actor or (len(actor) >= 4 and first.startswith(actor))):
+            return True
+    if user_email:
+        local = user_email.strip().lower().split("@")[0].split(".")[0]
+        if len(local) >= 3 and local in actor:
+            return True
+    return False

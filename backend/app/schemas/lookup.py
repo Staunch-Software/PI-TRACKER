@@ -14,6 +14,9 @@ class VesselOut(CamelModel):
     name: str
     imo_number: str | None
     is_active: bool
+    assigned_tsi_id: uuid.UUID | None = None
+    assigned_tsi_name: str | None = None
+    assigned_tsi_email: str | None = None
     assigned_ta_id: uuid.UUID | None = None
     assigned_ta_name: str | None = None
     assigned_ta_email: str | None = None
@@ -25,6 +28,9 @@ class VesselOut(CamelModel):
             name=vessel.name,
             imo_number=vessel.imo_number,
             is_active=vessel.is_active,
+            assigned_tsi_id=vessel.assigned_tsi_id,
+            assigned_tsi_name=vessel.assigned_tsi.full_name if vessel.assigned_tsi else None,
+            assigned_tsi_email=vessel.assigned_tsi.email if vessel.assigned_tsi else None,
             assigned_ta_id=vessel.assigned_ta_id,
             assigned_ta_name=vessel.assigned_ta.full_name if vessel.assigned_ta else None,
             assigned_ta_email=vessel.assigned_ta.email if vessel.assigned_ta else None,
@@ -50,12 +56,15 @@ class LookupUpdateRequest(CamelModel):
 class VesselCreateRequest(CamelModel):
     name: str
     imo_number: str
+    assigned_tsi_id: uuid.UUID | None = None
+    assigned_ta_id: uuid.UUID | None = None
 
 
 class VesselUpdateRequest(CamelModel):
     name: str | None = None
     imo_number: str | None = None
     is_active: bool | None = None
+    assigned_tsi_id: uuid.UUID | None = None
     assigned_ta_id: uuid.UUID | None = None
 
 

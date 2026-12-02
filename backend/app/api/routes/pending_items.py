@@ -86,32 +86,10 @@ def _validate_recipients(recipients: list[str], cc_recipients: list[str]) -> Non
     if err:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=err)
 
-# Vessel -> (TSI, TA) assignment and the AMNS-fleet set — factored out to
-# app/services/vessel_owners.py since the SOA vendor-detail modal's action-owner column needs the
-# exact same mapping/rules. A vessel outside that mapping contributes no rows to this report at
-# all.
-_VESSEL_OWNERS = vessel_owners.VESSEL_OWNERS
+# Vessel -> (TSI, TA) assignment and the AMNS-fleet set — loaded dynamically from the
+# `vessels` + `users` tables via app/services/vessel_owners.py. A vessel with no TSI/TA
+# assigned contributes no rows to this report.
 _AMNS_VESSEL_NAMES_UPPER = vessel_owners.AMNS_VESSEL_NAMES_UPPER
-
-# Verified email address lookup for TSI and TA in-charge personnel to prevent
-# any substring matching errors (e.g. "Viswa" matching "Jayasri Viswanathan" instead of "Viswanathan Narayanan")
-_INCHARGE_EMAILS: dict[str, str] = {
-    # TSI In-Charges
-    "Abhinav": "abhinav.s@ozellar.com",
-    "Abhisek": "abhishek.s@ozellar.com",
-    "Abhishek": "abhishek.s@ozellar.com",
-    "Gaurav": "gauravsingh.r@ozellar.com",
-    "Murtuza": "Murtuza@ozellar.com",
-    "Pavan": "pavan@ozellar.com",
-    # TA In-Charges
-    "Sunil": "sunilkumar.s@ozellar.com",
-    "Bharath": "bharat.n@ozellar.com",
-    "Bharat": "bharat.n@ozellar.com",
-    "Gayathri": "gayathri.p@ozellar.com",
-    "Jayasri": "Jayasri.v@ozellar.com",
-    "Viswa": "viswanathan.n@ozellar.com",
-    "Viswanathan": "viswanathan.n@ozellar.com",
-}
 
 # Vessel master email mapping for technical review inquiries
 _VESSEL_MASTER_EMAILS: dict[str, str] = {
@@ -132,31 +110,6 @@ _VESSEL_MASTER_EMAILS: dict[str, str] = {
 }
 
 
-def _resolve_incharge_email(name: str | None, role: str, db: Session) -> str | None:
-    if not name:
-        return None
-    # 1. Exact match from verified in-charge mapping
-    if name in _INCHARGE_EMAILS:
-        return _INCHARGE_EMAILS[name]
-    # 2. Strict startswith match by rank in DB
-    u = (
-        db.query(User)
-        .filter(User.rank == role, User.full_name.ilike(f"{name}%"), User.is_active.is_(True))
-        .first()
-    )
-    if u and u.email:
-        return u.email.strip()
-    # 3. Fallback any full_name match by rank
-    u = (
-        db.query(User)
-        .filter(User.rank == role, User.full_name.ilike(f"%{name}%"), User.is_active.is_(True))
-        .first()
-    )
-    if u and u.email:
-        return u.email.strip()
-    return None
-
-
 def _get_vessel_master_email(vessel_name: str) -> str:
     v_clean = vessel_name.strip().upper()
     if v_clean in _VESSEL_MASTER_EMAILS:
@@ -172,11 +125,15 @@ _PENDING_STATUSES = {"Pending"}
 _APPROVED_STATUSES = {"Approved"}
 
 
-def _owner(vessel_name: str | None, pending_side_role: str) -> tuple[str, str | None]:
+def _owner(
+    owners_map: dict[str, vessel_owners.VesselOwnerInfo],
+    vessel_name: str | None,
+    pending_side_role: str,
+) -> tuple[str, str | None]:
     """pending_side_role is the role ('TSI' or 'TA') that owns the item while it's on the
     "pending" side of a stage; the other role owns it once that stage is approved. Returns
-    (owner_role, owner_name) — owner_name is None for a vessel outside _VESSEL_OWNERS."""
-    return vessel_owners.owner(vessel_name, pending_side_role)
+    (owner_role, owner_name) — owner_name is None for a vessel without an assigned owner."""
+    return vessel_owners.owner_from_map(owners_map, vessel_name, pending_side_role)
 
 
 def _ageing(reference_date: date | None) -> int | None:
@@ -185,7 +142,12 @@ def _ageing(reference_date: date | None) -> int | None:
     return (date.today() - reference_date).days
 
 
-def _compute_pending_items(db: Session) -> list[PendingItemOut]:
+def _compute_pending_items(
+    db: Session,
+    owners_map: dict[str, vessel_owners.VesselOwnerInfo] | None = None,
+) -> list[PendingItemOut]:
+    if owners_map is None:
+        owners_map = vessel_owners.load_vessel_owners(db)
     items: list[PendingItemOut] = []
 
     # Requisition: Pending -> TSI's job (ageing since created); Approved -> TA's job (ageing
@@ -206,7 +168,7 @@ def _compute_pending_items(db: Session) -> list[PendingItemOut]:
         if _normalize_category(pr.req_category) in _EXCLUDED_CATEGORIES:
             continue
         is_pending = pr.approval_flag in _PENDING_STATUSES
-        owner_role, owner_name = _owner(pr.vessel_name, "TSI" if is_pending else "TA")
+        owner_role, owner_name = _owner(owners_map, pr.vessel_name, "TSI" if is_pending else "TA")
         if owner_name is None:
             continue
         reference_date = pr.created_date if is_pending else (pr.approved_date or pr.created_date)
@@ -261,7 +223,7 @@ def _compute_pending_items(db: Session) -> list[PendingItemOut]:
     for po in open_pos:
         if _normalize_category(po.req_category) in _EXCLUDED_CATEGORIES:
             continue
-        _, owner_name = _owner(po.vessel_name, "TA")
+        _, owner_name = _owner(owners_map, po.vessel_name, "TA")
         if owner_name is None:
             continue
         open_po_nos.add(po.po_no)
@@ -322,7 +284,7 @@ def _compute_pending_items(db: Session) -> list[PendingItemOut]:
         if _normalize_category(po.req_category) in _EXCLUDED_CATEGORIES:
             continue
         is_pending = po.approved_status in _PENDING_STATUSES
-        owner_role, owner_name = _owner(po.vessel_name, "TA" if is_pending else "TSI")
+        owner_role, owner_name = _owner(owners_map, po.vessel_name, "TA" if is_pending else "TSI")
         if owner_name is None:
             continue
         reference_date = po.created_date if is_pending else (po.approved_date or po.created_date)
@@ -381,12 +343,12 @@ def _compute_pending_items(db: Session) -> list[PendingItemOut]:
             # than TSI's or TA's pending queue — still attributed to the vessel's TA in-charge for
             # filtering/context (vendor disputes are typically chased up by TA), but owner_role is
             # kept distinct so it never gets counted into the TSI/TA Pending totals.
-            _, owner_name = _owner(inv.vessel_name, "TA")
+            _, owner_name = _owner(owners_map, inv.vessel_name, "TA")
             owner_role = _DISPUTED_ROLE
         else:
             is_pending = bool(inv.status) and inv.status.lower().startswith("pending")
             if is_pending:
-                owner_role, owner_name = _owner(inv.vessel_name, "TA")
+                owner_role, owner_name = _owner(owners_map, inv.vessel_name, "TA")
             else:
                 # Approved -> normally TSI's job (same as every other vessel below), EXCEPT the 4
                 # AMNS-fleet vessels (confirmed with the user 2026-11-30): AMNS runs its own extra
@@ -401,13 +363,12 @@ def _compute_pending_items(db: Session) -> list[PendingItemOut]:
                 # TSI-pending when it isn't. Purchaser (TA) pending above is untouched.
                 vessel_upper = (inv.vessel_name or "").strip().upper()
                 if vessel_upper in _AMNS_VESSEL_NAMES_UPPER:
-                    tsi_name, ta_name = _VESSEL_OWNERS.get(vessel_upper, (None, None))
-                    last_actor = (inv.last_actioned_by or "").strip().lower()
-                    if not ta_name or not last_actor or ta_name.lower() not in last_actor:
+                    info = owners_map.get(vessel_upper)
+                    if not info or not vessel_owners.matches_actor(info.ta_name, info.ta_email, inv.last_actioned_by):
                         continue
-                    owner_role, owner_name = "TSI", tsi_name
+                    owner_role, owner_name = "TSI", info.tsi_name
                 else:
-                    owner_role, owner_name = _owner(inv.vessel_name, "TSI")
+                    owner_role, owner_name = _owner(owners_map, inv.vessel_name, "TSI")
         if owner_name is None:
             continue
         items.append(
@@ -681,7 +642,10 @@ _SNAPSHOT_METRIC_ATTRS = {
 }
 
 
-def _collect_live_vessel_counts(live_items: list[PendingItemOut]) -> dict[tuple[str, str], dict[str, int]]:
+def _collect_live_vessel_counts(
+    live_items: list[PendingItemOut],
+    owners_map: dict[str, vessel_owners.VesselOwnerInfo],
+) -> dict[tuple[str, str], dict[str, int]]:
     curr_counts: dict[tuple[str, str], dict[str, int]] = defaultdict(
         lambda: {"req": 0, "po": 0, "inv": 0, "total": 0, "crit_req": 0, "age90_req": 0}
     )
@@ -689,7 +653,7 @@ def _collect_live_vessel_counts(live_items: list[PendingItemOut]) -> dict[tuple[
         if item.vessel_name and item.owner_role:
             v = item.vessel_name.strip().upper()
             r = item.owner_role.strip().upper()
-            if v in _VESSEL_OWNERS and r in _OWNER_ROLES:
+            if v in owners_map and r in _OWNER_ROLES:
                 stg = (item.stage or "").strip()
                 if stg == "Requisition":
                     curr_counts[(v, r)]["req"] += 1
@@ -721,6 +685,7 @@ def _compute_5_week_trends(
     db: Session,
     live_items: list[PendingItemOut] | None = None,
     metric: str = "total",
+    owners_map: dict[str, vessel_owners.VesselOwnerInfo] | None = None,
 ) -> tuple[dict[tuple[str, str], list[int | None]], list[str]]:
     """Calculates weekly pending trends based on persistent snapshots.
     Week 1 is initialized as the current live pending count baseline.
@@ -730,10 +695,13 @@ def _compute_5_week_trends(
         raise ValueError(f"Unsupported snapshot trend metric: {metric}")
     metric_attr = _SNAPSHOT_METRIC_ATTRS[metric]
 
-    if live_items is None:
-        live_items = _compute_pending_items(db)
+    if owners_map is None:
+        owners_map = vessel_owners.load_vessel_owners(db)
 
-    curr_counts = _collect_live_vessel_counts(live_items)
+    if live_items is None:
+        live_items = _compute_pending_items(db, owners_map=owners_map)
+
+    curr_counts = _collect_live_vessel_counts(live_items, owners_map)
 
     recorded = (
         db.query(PendingWeeklySnapshot.week_index, PendingWeeklySnapshot.snapshot_date)
@@ -744,9 +712,11 @@ def _compute_5_week_trends(
 
     today = date.today()
     if not recorded:
-        for vessel, (tsi, ta) in _VESSEL_OWNERS.items():
+        for vessel, info in owners_map.items():
             for role in ("TSI", "TA"):
-                owner_name = tsi if role == "TSI" else ta
+                owner_name = info.tsi_name if role == "TSI" else info.ta_name
+                if not owner_name:
+                    continue
                 c = curr_counts[(vessel, role)]
                 db.add(
                     PendingWeeklySnapshot(
@@ -773,9 +743,11 @@ def _compute_5_week_trends(
         next_sat = latest_date + timedelta(days=days_ahead)
         if today >= next_sat:
             new_week = latest_week + 1
-            for vessel, (tsi, ta) in _VESSEL_OWNERS.items():
+            for vessel, info in owners_map.items():
                 for role in ("TSI", "TA"):
-                    owner_name = tsi if role == "TSI" else ta
+                    owner_name = info.tsi_name if role == "TSI" else info.ta_name
+                    if not owner_name:
+                        continue
                     c = curr_counts[(vessel, role)]
                     db.add(
                         PendingWeeklySnapshot(
@@ -827,7 +799,7 @@ def _compute_5_week_trends(
         snap_map[(s.vessel_name, s.owner_role)][s.week_index] = getattr(s, metric_attr, None)
 
     trend_map: dict[tuple[str, str], list[int | None]] = {}
-    for vessel, (tsi, ta) in _VESSEL_OWNERS.items():
+    for vessel in owners_map:
         for role in ("TSI", "TA"):
             pts: list[int | None] = []
             for w in window_weeks:
@@ -847,14 +819,15 @@ def _build_dashboard_role_groups(
     role: str,
     items: list[PendingItemOut],
     trend_map: dict[tuple[str, str], list[int | None]] | None = None,
+    owners_map: dict[str, vessel_owners.VesselOwnerInfo] | None = None,
 ) -> tuple[list[PendingDashboardOwnerGroup], PendingDashboardTotals]:
     assigned_vessels: dict[str, set[str]] = defaultdict(set)
-    for vessel, (tsi, ta) in _VESSEL_OWNERS.items():
-        v_canon = vessel.strip().upper()
-        if role == "TSI":
-            assigned_vessels[tsi].add(v_canon)
-        else:
-            assigned_vessels[ta].add(v_canon)
+    if owners_map:
+        for vessel, info in owners_map.items():
+            v_canon = vessel.strip().upper()
+            owner_name = info.tsi_name if role == "TSI" else info.ta_name
+            if owner_name:
+                assigned_vessels[owner_name].add(v_canon)
 
     counts: dict[tuple[str, str, str], int] = Counter()
     for item in items:
@@ -946,11 +919,15 @@ def _build_stage_summary_role_groups(
     role: str,
     stage_items: list[PendingItemOut],
     trend_map: dict[tuple[str, str], list[int | None]],
+    owners_map: dict[str, vessel_owners.VesselOwnerInfo] | None = None,
 ) -> tuple[list[PendingStageSummaryOwnerGroup], PendingStageSummaryTotals]:
     assigned_vessels: dict[str, set[str]] = defaultdict(set)
-    for vessel, (tsi, ta) in _VESSEL_OWNERS.items():
-        v_canon = vessel.strip().upper()
-        assigned_vessels[tsi if role == "TSI" else ta].add(v_canon)
+    if owners_map:
+        for vessel, info in owners_map.items():
+            v_canon = vessel.strip().upper()
+            owner_name = info.tsi_name if role == "TSI" else info.ta_name
+            if owner_name:
+                assigned_vessels[owner_name].add(v_canon)
 
     counts: dict[tuple[str, str, str], int] = Counter()
     for item in stage_items:
@@ -1062,7 +1039,8 @@ def get_pending_items_stage_summary(
             detail=f"Invalid stage '{stage}'. Must be one of: {', '.join(_STAGES)}.",
         )
 
-    all_items = _compute_pending_items(db)
+    owners_map = vessel_owners.load_vessel_owners(db)
+    all_items = _compute_pending_items(db, owners_map=owners_map)
     stage_items = [i for i in all_items if i.stage == stage_clean]
 
     sub_filter = "all"
@@ -1082,9 +1060,9 @@ def get_pending_items_stage_summary(
     else:
         metric = "inv"
 
-    trend_map, week_labels = _compute_5_week_trends(db, all_items, metric=metric)
-    tsi_groups, tsi_totals = _build_stage_summary_role_groups("TSI", stage_items, trend_map)
-    ta_groups, ta_totals = _build_stage_summary_role_groups("TA", stage_items, trend_map)
+    trend_map, week_labels = _compute_5_week_trends(db, all_items, metric=metric, owners_map=owners_map)
+    tsi_groups, tsi_totals = _build_stage_summary_role_groups("TSI", stage_items, trend_map, owners_map=owners_map)
+    ta_groups, ta_totals = _build_stage_summary_role_groups("TA", stage_items, trend_map, owners_map=owners_map)
 
     fleet_trend, fleet_statuses, fleet_diff, fleet_status = _aggregate_trend_series(
         [tsi_totals.weekly_trend, ta_totals.weekly_trend]
@@ -1116,10 +1094,11 @@ def get_pending_items_stage_summary(
 def get_pending_items_dashboard_summary(db: Session = Depends(get_db)) -> PendingDashboardSummaryResponse:
     """Dashboard-level overview for TSI/TA Pending:
     Provides structured tables for each TSI and TA showing vessel-wise counts across Requisitions, POs, and Invoices."""
-    items = _compute_pending_items(db)
-    trend_map, week_labels = _compute_5_week_trends(db, items)
-    tsi_groups, tsi_totals = _build_dashboard_role_groups("TSI", items, trend_map)
-    ta_groups, ta_totals = _build_dashboard_role_groups("TA", items, trend_map)
+    owners_map = vessel_owners.load_vessel_owners(db)
+    items = _compute_pending_items(db, owners_map=owners_map)
+    trend_map, week_labels = _compute_5_week_trends(db, items, owners_map=owners_map)
+    tsi_groups, tsi_totals = _build_dashboard_role_groups("TSI", items, trend_map, owners_map=owners_map)
+    ta_groups, ta_totals = _build_dashboard_role_groups("TA", items, trend_map, owners_map=owners_map)
 
     fleet_trend, fleet_statuses, fleet_diff, fleet_status = _aggregate_trend_series(
         [tsi_totals.weekly_trend, ta_totals.weekly_trend]
@@ -1293,10 +1272,11 @@ def _trend_color_codes(status: str) -> tuple[str, str]:
 
 def _build_dashboard_summary_workbook(db: Session, role: str = "ALL") -> Workbook:
     target_role = (role or "ALL").strip().upper()
-    items = _compute_pending_items(db)
-    trend_map, week_labels = _compute_5_week_trends(db, items)
-    tsi_groups, tsi_totals = _build_dashboard_role_groups("TSI", items, trend_map)
-    ta_groups, ta_totals = _build_dashboard_role_groups("TA", items, trend_map)
+    owners_map = vessel_owners.load_vessel_owners(db)
+    items = _compute_pending_items(db, owners_map=owners_map)
+    trend_map, week_labels = _compute_5_week_trends(db, items, owners_map=owners_map)
+    tsi_groups, tsi_totals = _build_dashboard_role_groups("TSI", items, trend_map, owners_map=owners_map)
+    ta_groups, ta_totals = _build_dashboard_role_groups("TA", items, trend_map, owners_map=owners_map)
 
     workbook = Workbook()
     sheets_to_build: list[tuple[str, str, list[PendingDashboardOwnerGroup], PendingDashboardTotals, str]] = []
@@ -2011,10 +1991,11 @@ def preview_pending_items_dashboard_summary_email(
             detail="Invalid role. Must be 'ALL', 'TSI', or 'TA'.",
         )
 
-    items = _compute_pending_items(db)
-    trend_map, week_labels = _compute_5_week_trends(db, items)
-    tsi_groups, tsi_totals = _build_dashboard_role_groups("TSI", items, trend_map)
-    ta_groups, ta_totals = _build_dashboard_role_groups("TA", items, trend_map)
+    owners_map = vessel_owners.load_vessel_owners(db)
+    items = _compute_pending_items(db, owners_map=owners_map)
+    trend_map, week_labels = _compute_5_week_trends(db, items, owners_map=owners_map)
+    tsi_groups, tsi_totals = _build_dashboard_role_groups("TSI", items, trend_map, owners_map=owners_map)
+    ta_groups, ta_totals = _build_dashboard_role_groups("TA", items, trend_map, owners_map=owners_map)
 
     fleet_trend = []
     for w_idx in range(5):
@@ -2101,10 +2082,11 @@ def send_pending_items_dashboard_summary_email(
             detail="Invalid role. Must be 'ALL', 'TSI', or 'TA'.",
         )
 
-    items = _compute_pending_items(db)
-    trend_map, week_labels = _compute_5_week_trends(db, items)
-    tsi_groups, tsi_totals = _build_dashboard_role_groups("TSI", items, trend_map)
-    ta_groups, ta_totals = _build_dashboard_role_groups("TA", items, trend_map)
+    owners_map = vessel_owners.load_vessel_owners(db)
+    items = _compute_pending_items(db, owners_map=owners_map)
+    trend_map, week_labels = _compute_5_week_trends(db, items, owners_map=owners_map)
+    tsi_groups, tsi_totals = _build_dashboard_role_groups("TSI", items, trend_map, owners_map=owners_map)
+    ta_groups, ta_totals = _build_dashboard_role_groups("TA", items, trend_map, owners_map=owners_map)
 
     fleet_trend = []
     for w_idx in range(5):
@@ -2152,6 +2134,7 @@ def send_pending_items_dashboard_summary_email(
             items=stg_items,
             stage_filter=[stg_label],
             role_filter=role_filter,
+            owners_map=owners_map,
         )
         buf = BytesIO()
         wb.save(buf)
@@ -2241,8 +2224,9 @@ def record_dashboard_weekly_snapshot(
 ) -> dict:
     """Manually records a snapshot for the current live backlog, advancing the snapshot week.
     Useful for testing or scheduled cron job triggers."""
-    items = _compute_pending_items(db)
-    curr_counts = _collect_live_vessel_counts(items)
+    owners_map = vessel_owners.load_vessel_owners(db)
+    items = _compute_pending_items(db, owners_map=owners_map)
+    curr_counts = _collect_live_vessel_counts(items, owners_map)
 
     recorded = (
         db.query(PendingWeeklySnapshot.week_index, PendingWeeklySnapshot.snapshot_date)
@@ -2254,9 +2238,11 @@ def record_dashboard_weekly_snapshot(
     next_week = force_week if force_week is not None else (max_week + 1)
     today = date.today()
 
-    for vessel, (tsi, ta) in _VESSEL_OWNERS.items():
+    for vessel, info in owners_map.items():
         for role in ("TSI", "TA"):
-            owner_name = tsi if role == "TSI" else ta
+            owner_name = info.tsi_name if role == "TSI" else info.ta_name
+            if not owner_name:
+                continue
             c = curr_counts[(vessel, role)]
             db.add(
                 PendingWeeklySnapshot(
@@ -2498,7 +2484,8 @@ def preview_vessel_pr_review_email(
     pr_type = (payload.pr_type or "ageing_90").strip().lower()
     role_filter = payload.role.strip().upper() if payload.role and payload.role.strip().upper() in ("TSI", "TA") else None
 
-    all_items = [i for i in _compute_pending_items(db) if i.stage == "Requisition"]
+    owners_map = vessel_owners.load_vessel_owners(db)
+    all_items = [i for i in _compute_pending_items(db, owners_map=owners_map) if i.stage == "Requisition"]
     vessel_items = [i for i in all_items if (i.vessel_name or "").strip().upper() == target_vessel]
     if role_filter:
         vessel_items = [i for i in vessel_items if i.owner_role == role_filter]
@@ -2512,9 +2499,11 @@ def preview_vessel_pr_review_email(
 
     filtered_items.sort(key=lambda x: (-(x.ageing_days or 0), x.reference_no or ""))
 
-    tsi_name, ta_name = _VESSEL_OWNERS.get(target_vessel, (None, None))
-    tsi_email = _resolve_incharge_email(tsi_name, "TSI", db)
-    ta_email = _resolve_incharge_email(ta_name, "TA", db)
+    info = owners_map.get(target_vessel)
+    tsi_name = info.tsi_name if info else None
+    ta_name = info.ta_name if info else None
+    tsi_email = info.tsi_email if info else None
+    ta_email = info.ta_email if info else None
     master_email = _get_vessel_master_email(target_vessel)
 
     to_emails = []
@@ -2574,7 +2563,8 @@ def send_vessel_pr_review_email(
     pr_type = (payload.pr_type or "ageing_90").strip().lower()
     role_filter = payload.role.strip().upper() if payload.role and payload.role.strip().upper() in ("TSI", "TA") else None
 
-    all_items = [i for i in _compute_pending_items(db) if i.stage == "Requisition"]
+    owners_map = vessel_owners.load_vessel_owners(db)
+    all_items = [i for i in _compute_pending_items(db, owners_map=owners_map) if i.stage == "Requisition"]
     vessel_items = [i for i in all_items if (i.vessel_name or "").strip().upper() == target_vessel]
     if role_filter:
         vessel_items = [i for i in vessel_items if i.owner_role == role_filter]
@@ -2588,7 +2578,9 @@ def send_vessel_pr_review_email(
 
     filtered_items.sort(key=lambda x: (-(x.ageing_days or 0), x.reference_no or ""))
 
-    tsi_name, ta_name = _VESSEL_OWNERS.get(target_vessel, (None, None))
+    info = owners_map.get(target_vessel)
+    tsi_name = info.tsi_name if info else None
+    ta_name = info.ta_name if info else None
     clean_v_name = target_vessel.replace(" ", "_")
     if pr_type == "ageing_90":
         default_subject = f"{target_vessel} – Review of Requisitions Pending Over 90 Days"
@@ -2611,8 +2603,8 @@ def send_vessel_pr_review_email(
         cc_source = payload.cc_emails if payload.cc_emails is not None else []
         cc_recipients = sorted({e.strip() for e in cc_source if e and e.strip()})
     else:
-        tsi_email = _resolve_incharge_email(tsi_name, "TSI", db)
-        ta_email = _resolve_incharge_email(ta_name, "TA", db)
+        tsi_email = info.tsi_email if info else None
+        ta_email = info.ta_email if info else None
         master_email = _get_vessel_master_email(target_vessel)
         to_set = set()
         if tsi_email:
@@ -2831,6 +2823,7 @@ def _build_pending_items_ageing_workbook(
     vessel_filter: list[str] | None = None,
     owner_filter: list[str] | None = None,
     ageing_bracket_filter: str | None = None,
+    owners_map: dict[str, vessel_owners.VesselOwnerInfo] | None = None,
 ) -> Workbook:
     """Build an interactive, modern standard Excel report (.xlsx):
     - When exporting Invoice items:
@@ -2974,7 +2967,7 @@ def _build_pending_items_ageing_workbook(
     if vessel_filter:
         active_vessels = sorted({v.strip().upper() for v in vessel_filter if v.strip()})
     else:
-        all_v = set(_VESSEL_OWNERS.keys())
+        all_v = set(owners_map.keys()) if owners_map else set()
         for itm in items:
             if itm.vessel_name:
                 all_v.add(itm.vessel_name.strip().upper())
@@ -3126,7 +3119,9 @@ def _build_pending_items_ageing_workbook(
             if v_name not in grouped:
                 continue
 
-            tsi_name, ta_name = _VESSEL_OWNERS.get(v_name, ("—", "—"))
+            info = owners_map.get(v_name) if owners_map else None
+            tsi_name = (info.tsi_name if info and info.tsi_name else None) or "—"
+            ta_name = (info.ta_name if info and info.ta_name else None) or "—"
             roles_order = [("TSI", tsi_name), ("TA", ta_name)]
             for r_extra in grouped[v_name]:
                 if r_extra not in ("TSI", "TA"):
@@ -3710,7 +3705,9 @@ def _build_pending_items_ageing_workbook(
         ws_main.row_dimensions[curr_row].height = 21
         row_fill = fill_white if idx % 2 != 0 else fill_zebra
 
-        tsi_incharge, ta_incharge = _VESSEL_OWNERS.get(v_name, ("—", "—"))
+        info = owners_map.get(v_name) if owners_map else None
+        tsi_incharge = (info.tsi_name if info and info.tsi_name else None) or "—"
+        ta_incharge = (info.ta_name if info and info.ta_name else None) or "—"
         vc = vessel_counts[v_name]
 
         c_0_30_tsi = vc["0_30_tsi"]
@@ -4313,8 +4310,9 @@ def export_pending_items(
     sort_by: str | None = Query(default=None),
     sort_dir: str = Query(default="desc", pattern="^(asc|desc)$"),
 ) -> StreamingResponse:
+    owners_map = vessel_owners.load_vessel_owners(db)
     items = _sorted(
-        _filtered(_compute_pending_items(db), search, vessel_name, stage, owner_role, owner_name, ageing_bracket, critical),
+        _filtered(_compute_pending_items(db, owners_map=owners_map), search, vessel_name, stage, owner_role, owner_name, ageing_bracket, critical),
         sort_by,
         sort_dir,
     )
@@ -4327,6 +4325,7 @@ def export_pending_items(
         vessel_filter=vessel_name,
         owner_filter=owner_name,
         ageing_bracket_filter=ageing_bracket,
+        owners_map=owners_map,
     )
 
     buffer = BytesIO()
@@ -4636,7 +4635,8 @@ def _prepare_stage_summary_email_context(
             detail="Invalid role. Must be 'ALL', 'TSI', or 'TA'.",
         )
 
-    all_items = _compute_pending_items(db)
+    owners_map = vessel_owners.load_vessel_owners(db)
+    all_items = _compute_pending_items(db, owners_map=owners_map)
     stage_clean = payload.stage.strip() if payload.stage and payload.stage.strip() else None
     stage_upper = (stage_clean or "").upper()
 
@@ -4687,9 +4687,9 @@ def _prepare_stage_summary_email_context(
         attachment_filename = f"Fleet_{role_suffix}_Pending_Ageing.xlsx"
         default_subject = f"Fleet {target_role_display} Pending Ageing & Trend Summary ({date_str})"
 
-    trend_map, week_labels = _compute_5_week_trends(db, all_items, metric=metric)
-    tsi_groups, tsi_totals = _build_stage_summary_role_groups("TSI", stage_items, trend_map)
-    ta_groups, ta_totals = _build_stage_summary_role_groups("TA", stage_items, trend_map)
+    trend_map, week_labels = _compute_5_week_trends(db, all_items, metric=metric, owners_map=owners_map)
+    tsi_groups, tsi_totals = _build_stage_summary_role_groups("TSI", stage_items, trend_map, owners_map=owners_map)
+    ta_groups, ta_totals = _build_stage_summary_role_groups("TA", stage_items, trend_map, owners_map=owners_map)
 
     fleet_trend, fleet_statuses, fleet_diff, fleet_status = _aggregate_trend_series(
         [tsi_totals.weekly_trend, ta_totals.weekly_trend]
@@ -4768,6 +4768,7 @@ def send_pending_items_summary_email(
         items=ctx["stage_items"],
         stage_filter=stage_filter,
         role_filter=role_filter,
+        owners_map=vessel_owners.load_vessel_owners(db),
     )
 
     buffer = BytesIO()

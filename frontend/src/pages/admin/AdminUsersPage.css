@@ -55,13 +55,30 @@
   letter-spacing: -0.5px;
 }
 
+.user-stat-card > div:last-child {
+  min-width: 0;
+}
+
 .user-stat-lbl {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
   color: #64748B;
   text-transform: uppercase;
-  letter-spacing: 0.5px;
+  letter-spacing: 0.35px;
   margin-top: 3px;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+@media (max-width: 1100px) {
+  .user-stat-card {
+    padding: 11px 12px;
+    gap: 10px;
+  }
+  .user-stat-icon-wrap {
+    width: 34px;
+    height: 34px;
+  }
 }
 
 @media (max-width: 480px) {
@@ -192,6 +209,10 @@
   .user-filters-group {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+  .user-filters-group .modern-card-dropdown {
+    min-width: 0;
     width: 100%;
   }
   .user-reset-filters-btn {

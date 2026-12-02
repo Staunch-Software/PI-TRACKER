@@ -15,6 +15,20 @@ from app.services.audit import diff_fields, write_audit_log
 router = APIRouter(prefix="/users", tags=["users"])
 
 
+def _normalize_rank(rank: str | None) -> str | None:
+    if rank is None:
+        return None
+    cleaned = rank.strip().upper()
+    if not cleaned:
+        return None
+    if cleaned not in ("TSI", "TA"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Rank must be 'TSI', 'TA', or empty.",
+        )
+    return cleaned
+
+
 @router.get("", response_model=list[UserOut])
 def list_users(
     db: Session = Depends(get_db), _: User = Depends(require_roles(UserRole.ADMIN))
@@ -36,7 +50,7 @@ def create_user(
         full_name=payload.full_name,
         password_hash=hash_password(payload.password),
         role=payload.role,
-        rank=payload.rank,
+        rank=_normalize_rank(payload.rank),
         can_access_pi=payload.can_access_pi,
         can_access_pir=payload.can_access_pir,
         can_access_soa=payload.can_access_soa,
@@ -74,6 +88,8 @@ def update_user(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
     updates = payload.model_dump(exclude_unset=True, exclude={"password"})
+    if "rank" in updates:
+        updates["rank"] = _normalize_rank(updates["rank"])
     should_revoke = (
         bool(payload.password)
         or ("role" in updates and updates["role"] != user.role)
@@ -146,6 +162,7 @@ def delete_user(
     # Clean up safe nullable references and user-specific preferences
     db.execute(text("DELETE FROM table_layout_preferences WHERE user_id = :uid"), {"uid": user_id})
     db.execute(text("DELETE FROM audit_log_reads WHERE user_id = :uid"), {"uid": user_id})
+    db.execute(text("UPDATE vessels SET assigned_tsi_id = NULL WHERE assigned_tsi_id = :uid"), {"uid": user_id})
     db.execute(text("UPDATE vessels SET assigned_ta_id = NULL WHERE assigned_ta_id = :uid"), {"uid": user_id})
     db.execute(text("UPDATE vessels SET created_by = NULL WHERE created_by = :uid"), {"uid": user_id})
     db.execute(text("UPDATE landing_reports SET created_by = NULL WHERE created_by = :uid"), {"uid": user_id})

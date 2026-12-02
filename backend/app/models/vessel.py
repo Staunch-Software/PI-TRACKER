@@ -18,9 +18,10 @@ class Vessel(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(nullable=False, server_default=func.now())
-    # The TA (Editor/Admin user) responsible for this vessel — used as the "from" mailbox when
-    # sending the automated vendor-notice/owner-reminder emails (see pi_reminder_mailer.py), so
-    # the vendor/owner hear from the actual person handling their vessel rather than a shared
-    # inbox. Nullable: falls back to the shared mailbox when a vessel has no TA assigned yet.
+    # The TSI (Vessel Manager) & TA (Purchaser) users responsible for this vessel:
+    # - assigned_tsi_id / assigned_ta_id drive Pending Items, SOA action-owner, and vessel-review emails.
+    # - assigned_ta_id is also used as the "from" mailbox for PI reminder emails (falls back to shared mailbox).
+    assigned_tsi_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    assigned_tsi = relationship("User", foreign_keys=[assigned_tsi_id])
     assigned_ta_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
     assigned_ta = relationship("User", foreign_keys=[assigned_ta_id])

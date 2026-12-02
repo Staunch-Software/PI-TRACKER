@@ -133,7 +133,7 @@
 @media (min-width: 1024px) {
   .admin-sidebar {
     position: static;
-    width: 260px;
+    width: 242px;
     height: 100%; /* Fill the shell */
     padding-bottom: 0;
     transform: none;
@@ -146,7 +146,7 @@
 
 @media (min-width: 1440px) {
   .admin-sidebar {
-    width: 280px;
+    width: 252px;
   }
 }
 
@@ -154,20 +154,20 @@
 .admin-sidebar-header {
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 24px;
+  gap: 12px;
+  padding: 20px 18px 16px;
 }
 
 .admin-sidebar-icon {
-  width: 40px;
-  height: 40px;
-  border-radius: 12px;
-  background: linear-gradient(135deg, var(--color-primary), #062846);
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #0F2942 0%, #1D4ED8 100%);
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  box-shadow: 0 4px 12px rgba(var(--color-primary-rgb), 0.3);
+  box-shadow: 0 3px 10px rgba(15, 41, 66, 0.2);
 }
 
 .admin-sidebar-icon svg {
@@ -178,21 +178,23 @@
   display: flex;
   flex-direction: column;
   justify-content: center;
+  min-width: 0;
 }
 
 .admin-sidebar-title {
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 800;
   color: #0F172A;
   letter-spacing: -0.3px;
+  line-height: 1.2;
 }
 
 .admin-sidebar-subtitle {
-  font-size: 11px;
+  font-size: 10.5px;
   color: #64748B;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.8px;
+  letter-spacing: 0.9px;
   margin-top: 2px;
 }
 
@@ -225,50 +227,104 @@
   }
 }
 
-/* Back link */
+/* Subtle Back link */
+.admin-back-wrap {
+  padding: 0 16px 14px;
+  border-bottom: 1px solid #F1F5F9;
+}
+
 .admin-back-link {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 14px 24px;
-  margin: 0 16px 16px;
-  border-radius: 10px;
-  font-size: 13.5px;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 12.5px;
   font-weight: 600;
-  color: var(--color-primary);
+  color: #475569;
   text-decoration: none;
-  background: #F0F9FF;
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-  border: 1px solid #BAE6FD;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  transition: all 0.16s ease;
 }
 
 .admin-back-link:hover {
-  background: #E0F2FE;
-  border-color: #7DD3FC;
-  transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(var(--color-primary-rgb), 0.1);
+  color: #0F172A;
+  background: #F1F5F9;
+  border-color: #CBD5E1;
 }
 
-/* Nav sections */
+.admin-back-link svg {
+  color: #64748B;
+  flex-shrink: 0;
+  transition: transform 0.16s ease;
+}
+
+.admin-back-link:hover svg {
+  transform: translateX(-2px);
+  color: #0F172A;
+}
+
+/* Grouped Nav sections */
 .admin-nav-sections {
   display: flex;
   flex-direction: column;
-  padding: 0 16px 24px;
-  gap: 4px;
+  padding: 18px 14px 20px;
+  gap: 20px;
+  flex: 1;
+}
+
+.admin-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.admin-nav-group-label {
+  padding: 0 10px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #94A3B8;
+  text-transform: uppercase;
+  letter-spacing: 0.9px;
+}
+
+.admin-nav-group-items {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
 }
 
 .admin-nav-link {
+  position: relative;
   display: flex;
   align-items: center;
-  padding: 10px 16px;
-  border-radius: 10px;
-  color: #64748B;
+  gap: 11px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  color: #475569;
   text-decoration: none;
   font-size: 13.5px;
-  font-weight: 600;
+  font-weight: 500;
   white-space: nowrap;
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: background-color 0.15s ease, color 0.15s ease;
   border: 1px solid transparent;
+}
+
+.admin-nav-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  color: #94A3B8;
+  flex-shrink: 0;
+  transition: color 0.15s ease;
+}
+
+.admin-nav-text {
+  line-height: 1.25;
 }
 
 .admin-nav-link:hover {
@@ -276,11 +332,53 @@
   background: #F8FAFC;
 }
 
+.admin-nav-link:hover .admin-nav-icon {
+  color: #475569;
+}
+
 .admin-nav-link.active {
-  color: var(--color-primary);
-  background: #F0F9FF;
-  font-weight: 700;
-  border-color: #BAE6FD;
+  color: #1E40AF;
+  background: #EFF6FF;
+  font-weight: 600;
+  border-color: #DBEAFE;
+}
+
+.admin-nav-link.active .admin-nav-icon {
+  color: #2563EB;
+}
+
+.admin-nav-link.active::before {
+  content: '';
+  position: absolute;
+  left: -1px;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: #2563EB;
+}
+
+/* Quiet Sidebar Footer */
+.admin-sidebar-footer {
+  margin-top: auto;
+  padding: 13px 18px;
+  border-top: 1px solid #F1F5F9;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #64748B;
+  background: #FAFBFD;
+}
+
+.admin-sidebar-footer-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #10B981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.16);
+  flex-shrink: 0;
 }
 
 /* ==========================================================================
@@ -479,7 +577,7 @@
   
 }
 .admin-page-body > .admin-card {
-  min-height: 420px;
+  min-height: 260px;
 }
 
 /* Admin pages: toolbar scrolls normally with the page body.
@@ -508,7 +606,7 @@
 /* Table Wrapper for scrolling the body ONLY */
 .admin-table-wrapper {
   flex: 1;
-  min-height: 420px;
+  min-height: 260px;
   overflow: auto;
   width: 100%;
   -webkit-overflow-scrolling: touch; /* smooth swipe scrolling on iOS */
@@ -850,20 +948,53 @@
 /* 4K: larger sidebar, text and table to match the rest of the app's 4K sizing */
 @media (min-width: 2560px) {
   .admin-sidebar {
-    width: 340px;
+    width: 330px;
+  }
+  .admin-sidebar-header {
+    padding: 26px 24px 20px;
+  }
+  .admin-sidebar-icon {
+    width: 44px;
+    height: 44px;
+  }
+  .admin-sidebar-title {
+    font-size: 19px;
+  }
+  .admin-sidebar-subtitle {
+    font-size: 12.5px;
+  }
+  .admin-back-link {
+    font-size: 15px;
+    padding: 11px 16px;
+  }
+  .admin-nav-group-label {
+    font-size: 12.5px;
   }
   .admin-nav-link {
-    font-size: 17px;
-    padding: 14px 20px;
+    font-size: 16.5px;
+    padding: 13px 16px;
+    gap: 14px;
+  }
+  .admin-sidebar-footer {
+    font-size: 14px;
+    padding: 16px 24px;
   }
   .admin-page-title {
     font-size: 36px;
+  }
+  .admin-page-subtitle {
+    font-size: 16px;
+  }
+  .admin-btn-primary,
+  .admin-btn-secondary {
+    font-size: 15.5px;
+    padding: 12px 24px;
   }
   .admin-page-body {
     padding: 0 48px 48px;
   }
   .admin-page-header {
-    padding: 44px 48px 32px;
+    padding: 40px 48px 28px;
   }
   .admin-table {
     font-size: 16px;

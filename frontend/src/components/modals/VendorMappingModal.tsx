@@ -9,6 +9,42 @@ interface DropdownOption {
   label: string;
 }
 
+function CloseIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+      <line x1="18" y1="6" x2="6" y2="18" />
+      <line x1="6" y1="6" x2="18" y2="18" />
+    </svg>
+  );
+}
+
+function LinkIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+      <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+    </svg>
+  );
+}
+
+function ShieldIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+    </svg>
+  );
+}
+
+function AlertCircleIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="12" r="10" />
+      <line x1="12" y1="8" x2="12" y2="12" />
+      <line x1="12" y1="16" x2="12.01" y2="16" />
+    </svg>
+  );
+}
+
 function DepartmentDropdown({
   value,
   onChange,
@@ -37,7 +73,6 @@ function DepartmentDropdown({
     const r = el.getBoundingClientRect();
     const spaceBelow = window.innerHeight - r.bottom - 12;
     const spaceAbove = r.top - 12;
-    // Prefer opening downward (like a native select); only flip up when there is almost no room below.
     const openUp = spaceBelow < 100 && spaceAbove > spaceBelow;
     setPos({
       left: r.left,
@@ -89,7 +124,6 @@ function DepartmentDropdown({
     };
   }, [open]);
 
-  // Bring the selected/active row into view whenever the panel opens or the active row changes.
   useEffect(() => {
     if (!open || !pos) return;
     panelRef.current
@@ -127,6 +161,7 @@ function DepartmentDropdown({
         aria-expanded={open}
         onClick={() => (open ? setOpen(false) : openPanel())}
         onKeyDown={handleTriggerKeyDown}
+        style={{ height: 40, borderRadius: 8 }}
       >
         <span className="mailbox-dropdown-value">{selected?.label}</span>
         <svg className="mailbox-dropdown-caret" width="14" height="14" viewBox="0 0 20 20" fill="none" aria-hidden="true">
@@ -169,7 +204,7 @@ function DepartmentDropdown({
 }
 
 interface Props {
-  mapping: VendorMapping | null; // null = create mode
+  mapping: VendorMapping | null;
   onClose: () => void;
 }
 
@@ -188,6 +223,7 @@ export function VendorMappingModal({ mapping, onClose }: Props) {
         : api.post<VendorMapping>('/vendor-mapping', { vendorName, department }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['admin-vendor-mapping'] });
+      queryClient.invalidateQueries({ queryKey: ['vendor-mapping-health'] });
       queryClient.invalidateQueries({ queryKey: ['audit-log'] });
       onClose();
     },
@@ -202,48 +238,107 @@ export function VendorMappingModal({ mapping, onClose }: Props) {
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-panel user-modal" onClick={(e) => e.stopPropagation()}>
+      <div className="modal-panel admin-user-modal" style={{ maxWidth: 560 }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h2>{isEdit ? `Edit Vendor Mapping — ${mapping.vendorName}` : 'Add New Vendor Mapping'}</h2>
-          <button className="modal-close" onClick={onClose} aria-label="Close">
-            ×
+          <div className="user-modal-header-text">
+            <h2>{isEdit ? `Edit Mapping — ${mapping.vendorName}` : 'Add Vendor Mapping'}</h2>
+            <p className="user-modal-header-desc">
+              Assign a supplier name to its PIR department for automatic invoice classification.
+            </p>
+          </div>
+          <button className="modal-close" onClick={onClose} aria-label="Close modal">
+            <CloseIcon />
           </button>
         </div>
+
         <form onSubmit={handleSubmit}>
           <div className="modal-body">
-            <div className="field">
-              <label>Vendor Name</label>
-              <input value={vendorName} onChange={(e) => setVendorName(e.target.value)} required autoFocus />
+            <div className="user-modal-form-shell">
+              <div className="user-modal-card">
+                <div className="user-modal-card-header">
+                  <div className="user-modal-card-title-wrap">
+                    <span className="user-modal-card-title-icon"><LinkIcon /></span>
+                    <h3 className="user-modal-card-title">Mapping Details</h3>
+                  </div>
+                </div>
+
+                <div className="user-modal-grid-2col">
+                  <div className="user-modal-field">
+                    <label>Vendor Name</label>
+                    <input
+                      type="text"
+                      value={vendorName}
+                      onChange={(e) => setVendorName(e.target.value)}
+                      placeholder="Exact SmartPAL vendor name"
+                      required
+                      autoFocus
+                    />
+                  </div>
+
+                  <div className="user-modal-field">
+                    <label>Department</label>
+                    <DepartmentDropdown
+                      value={department}
+                      onChange={(v) => setDepartment(v as Department)}
+                      options={Object.values(Department).map((d) => ({ value: d, label: DEPARTMENT_LABELS[d] }))}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {isEdit && (
+                <div className="user-modal-card">
+                  <div className="user-modal-card-header">
+                    <div className="user-modal-card-title-wrap">
+                      <span className="user-modal-card-title-icon"><ShieldIcon /></span>
+                      <h3 className="user-modal-card-title">Mapping Status</h3>
+                    </div>
+                  </div>
+
+                  <div
+                    className={`user-active-toggle-card ${active ? 'active' : 'inactive'}`}
+                    onClick={() => setActive(!active)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === ' ' || e.key === 'Enter') {
+                        e.preventDefault();
+                        setActive(!active);
+                      }
+                    }}
+                  >
+                    <div className="user-active-toggle-left">
+                      <span className="user-active-toggle-title">
+                        Rule Status: {active ? 'Active' : 'Inactive'}
+                      </span>
+                      <span className="user-active-toggle-desc">
+                        {active
+                          ? 'Matching PIR invoices are automatically tagged under this department.'
+                          : 'Rule is paused and skipped during PIR department classification.'}
+                      </span>
+                    </div>
+                    <span className={`user-status-pill ${active ? 'active' : 'inactive'}`}>
+                      {active ? 'Active' : 'Inactive'}
+                    </span>
+                  </div>
+                </div>
+              )}
             </div>
-            <div className="field" style={{ marginTop: 14 }}>
-              <label>Department</label>
-              <DepartmentDropdown
-                value={department}
-                onChange={(v) => setDepartment(v as Department)}
-                options={Object.values(Department).map((d) => ({ value: d, label: DEPARTMENT_LABELS[d] }))}
-              />
-            </div>
-            {isEdit && (
-              <div className="field" style={{ marginTop: 14 }}>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={active}
-                    onChange={(e) => setActive(e.target.checked)}
-                    style={{ marginRight: 6 }}
-                  />
-                  Active
-                </label>
+
+            {error && (
+              <div className="admin-delete-modal-error" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <AlertCircleIcon />
+                <span>{error}</span>
               </div>
             )}
-            {error && <p className="form-error" style={{ marginTop: 14 }}>{error}</p>}
           </div>
+
           <div className="modal-footer">
-            <button type="button" className="btn btn-secondary" onClick={onClose}>
+            <button type="button" className="btn btn-secondary" onClick={onClose} disabled={saveMutation.isPending}>
               Cancel
             </button>
             <button type="submit" className="btn btn-primary" disabled={saveMutation.isPending}>
-              {saveMutation.isPending ? 'Saving…' : isEdit ? 'Save Changes' : 'Add Vendor'}
+              {saveMutation.isPending ? 'Saving…' : isEdit ? 'Save Changes' : 'Add Mapping'}
             </button>
           </div>
         </form>

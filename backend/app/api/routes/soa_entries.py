@@ -78,6 +78,8 @@ def _attach_action_details(rows: list, db: Session) -> list[dict]:
         for entry in db.execute(select(SmartpalInvoiceEntry).where(SmartpalInvoiceEntry.id.in_(smartpal_ids))).scalars():
             entries_by_id[entry.id] = entry
 
+    owners_map = vessel_owners.load_vessel_owners(db)
+
     for row in out:
         row["action_owner_role"] = None
         row["action_owner_name"] = None
@@ -98,7 +100,7 @@ def _attach_action_details(rows: list, db: Session) -> list[dict]:
             row["disputed_at"] = entry.disputed_at
             row["disputed_remarks"] = entry.disputed_remarks
         elif status.lower().startswith("pending"):
-            owner_role, owner_name = vessel_owners.owner(vessel_name, "TA")
+            owner_role, owner_name = vessel_owners.owner_from_map(owners_map, vessel_name, "TA")
             if owner_name:
                 row["action_owner_role"] = owner_role
                 row["action_owner_name"] = owner_name
@@ -110,15 +112,14 @@ def _attach_action_details(rows: list, db: Session) -> list[dict]:
             # SmartpalInvoiceEntry.last_actioned_by docstring).
             vessel_upper = (vessel_name or "").strip().upper()
             if vessel_upper in vessel_owners.AMNS_VESSEL_NAMES_UPPER:
-                tsi_name, ta_name = vessel_owners.VESSEL_OWNERS.get(vessel_upper, (None, None))
-                last_actor = (entry.last_actioned_by or "").strip().lower()
-                if ta_name and last_actor and ta_name.lower() in last_actor:
+                info = owners_map.get(vessel_upper)
+                if info and info.tsi_name and vessel_owners.matches_actor(info.ta_name, info.ta_email, entry.last_actioned_by):
                     row["action_owner_role"] = "TSI"
-                    row["action_owner_name"] = tsi_name
+                    row["action_owner_name"] = info.tsi_name
                 else:
                     row["action_owner_role"] = "AMNS_INTERNAL"
             else:
-                owner_role, owner_name = vessel_owners.owner(vessel_name, "TSI")
+                owner_role, owner_name = vessel_owners.owner_from_map(owners_map, vessel_name, "TSI")
                 if owner_name:
                     row["action_owner_role"] = owner_role
                     row["action_owner_name"] = owner_name

@@ -2,7 +2,7 @@ import { useState, useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '../../auth/AuthContext';
 import { api, ApiError } from '../../lib/api';
-import { MODULE_ACCESS_FIELDS, UserRole, roleLabel, type User } from '../../shared';
+import { MODULE_ACCESS_FIELDS, UserRole, roleLabel, type User, type Vessel } from '../../shared';
 import { UserModal } from '../../components/modals/UserModal';
 import { formatDate } from '../../lib/format';
 import { TrashIcon } from '../../components/common/TrashIcon';
@@ -11,6 +11,7 @@ import { SearchIcon } from '../../components/common/SearchIcon';
 import { ModernDropdown, type ModernDropdownOption } from '../../components/common/ModernDropdown';
 
 import './AdminUsersPage.css';
+import './AdminVesselsPage.css';
 
 /* ── Clean SVG Icons (Zero Emojis) ── */
 function UsersIcon() {
@@ -116,10 +117,10 @@ const ROLE_OPTIONS: ModernDropdownOption[] = [
 ];
 
 const RANK_OPTIONS: ModernDropdownOption[] = [
-  { value: 'ALL', label: `All Ranks (${roleLabel('TSI')} / ${roleLabel('TA')})` },
-  { value: 'TSI', label: roleLabel('TSI'), badge: <span className="badge-rank-tsi">{roleLabel('TSI')}</span> },
-  { value: 'TA', label: roleLabel('TA'), badge: <span className="badge-rank-ta">{roleLabel('TA')}</span> },
-  { value: 'NONE', label: 'General Staff (No Rank)' },
+  { value: 'ALL', label: `All Roles (${roleLabel('TSI')} / ${roleLabel('TA')})` },
+  { value: 'TSI', label: `${roleLabel('TSI')} (TSI)`, badge: <span className="badge-rank-tsi">TSI</span> },
+  { value: 'TA', label: `${roleLabel('TA')} (TA)`, badge: <span className="badge-rank-ta">TA</span> },
+  { value: 'NONE', label: 'General Staff (No TSI/TA Role)' },
 ];
 
 const STATUS_OPTIONS: ModernDropdownOption[] = [
@@ -149,7 +150,29 @@ export function AdminUsersPage() {
     queryFn: () => api.get<User[]>('/users'),
   });
 
+  const vesselsQuery = useQuery({
+    queryKey: ['admin-vessels'],
+    queryFn: () => api.get<Vessel[]>('/vessels?include_inactive=true'),
+  });
+
   const allUsers = usersQuery.data ?? [];
+
+  const vesselsByUserId = useMemo(() => {
+    const map = new Map<string, { name: string; role: 'TSI' | 'TA' }[]>();
+    for (const v of vesselsQuery.data ?? []) {
+      if (v.assignedTsiId) {
+        const list = map.get(v.assignedTsiId) ?? [];
+        list.push({ name: v.name, role: 'TSI' });
+        map.set(v.assignedTsiId, list);
+      }
+      if (v.assignedTaId) {
+        const list = map.get(v.assignedTaId) ?? [];
+        list.push({ name: v.name, role: 'TA' });
+        map.set(v.assignedTaId, list);
+      }
+    }
+    return map;
+  }, [vesselsQuery.data]);
 
   // Statistics
   const stats = useMemo(() => {
@@ -277,7 +300,7 @@ export function AdminUsersPage() {
             </div>
             <div>
               <div className="user-stat-val" style={{ color: '#1E40AF' }}>{stats.tsi}</div>
-              <div className="user-stat-lbl">{roleLabel('TSI')} Members</div>
+              <div className="user-stat-lbl">{roleLabel('TSI')} (TSI)</div>
             </div>
           </div>
 
@@ -287,7 +310,7 @@ export function AdminUsersPage() {
             </div>
             <div>
               <div className="user-stat-val" style={{ color: '#6D28D9' }}>{stats.ta}</div>
-              <div className="user-stat-lbl">{roleLabel('TA')} Members</div>
+              <div className="user-stat-lbl">{roleLabel('TA')} (TA)</div>
             </div>
           </div>
 
@@ -391,16 +414,17 @@ export function AdminUsersPage() {
               )}
             </div>
           ) : (
-            <table className="admin-table">
+            <table className="admin-table admin-table--compact">
               <thead>
                 <tr>
                   <th>User</th>
                   <th>Role</th>
-                  <th>Rank ({roleLabel('TSI')} / {roleLabel('TA')})</th>
+                  <th>TSI / TA Role</th>
+                  <th>Assigned Vessels</th>
                   <th>Status</th>
                   <th>Module Access</th>
                   <th>Created</th>
-                  <th style={{ textAlign: 'center', width: 130 }}>Actions</th>
+                  <th style={{ textAlign: 'center', width: 112 }}>Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -436,12 +460,40 @@ export function AdminUsersPage() {
                       </td>
                       <td>
                         {u.rank === 'TSI' ? (
-                          <span className="badge-rank-tsi">{roleLabel('TSI')}</span>
+                          <span className="badge-rank-tsi">{roleLabel('TSI')} (TSI)</span>
                         ) : u.rank === 'TA' ? (
-                          <span className="badge-rank-ta">{roleLabel('TA')}</span>
+                          <span className="badge-rank-ta">{roleLabel('TA')} (TA)</span>
                         ) : (
                           <span className="badge-rank-none">—</span>
                         )}
+                      </td>
+                      <td>
+                        {(() => {
+                          const owned = vesselsByUserId.get(u.id) ?? [];
+                          if (owned.length === 0) {
+                            return <span style={{ color: '#94A3B8', fontSize: 12 }}>—</span>;
+                          }
+                          const shown = owned.slice(0, 2);
+                          const extra = owned.length - shown.length;
+                          return (
+                            <div
+                              className="user-vessels-list"
+                              title={owned.map((o) => `${o.name} (${o.role})`).join(', ')}
+                            >
+                              {shown.map((o) => (
+                                <span
+                                  key={`${o.role}-${o.name}`}
+                                  className={`user-vessel-chip ${o.role.toLowerCase()}`}
+                                >
+                                  {o.name}
+                                </span>
+                              ))}
+                              {extra > 0 && (
+                                <span className="user-vessel-chip more">+{extra} more</span>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td>
                         <span className={`user-status-pill ${u.isActive ? 'active' : 'inactive'}`}>

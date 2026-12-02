@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../../lib/api';
-import { UserRole, roleLabel, type User } from '../../shared';
+import { UserRole, roleLabel, type User, type Vessel } from '../../shared';
 import { ModernDropdown, type ModernDropdownOption } from '../common/ModernDropdown';
 
 interface Props {
@@ -77,19 +77,19 @@ const RANK_OPTIONS: ModernDropdownOption[] = [
   {
     value: '',
     label: 'None (Unassigned)',
-    sublabel: `Not assigned to ${roleLabel('TSI')} or ${roleLabel('TA')} pending rosters`,
+    sublabel: `Not assigned to ${roleLabel('TSI')} (TSI) or ${roleLabel('TA')} (TA) rosters`,
   },
   {
     value: 'TSI',
-    label: roleLabel('TSI'),
-    sublabel: `Assigned to ${roleLabel('TSI')} Pending roster and email dispatches`,
-    badge: <span className="badge-rank-tsi">{roleLabel('TSI')}</span>,
+    label: `${roleLabel('TSI')} (TSI)`,
+    sublabel: 'Assigned to TSI / Vessel Manager roster and vessel ownership',
+    badge: <span className="badge-rank-tsi">TSI</span>,
   },
   {
     value: 'TA',
-    label: roleLabel('TA'),
-    sublabel: `Assigned to ${roleLabel('TA')} Pending roster and email dispatches`,
-    badge: <span className="badge-rank-ta">{roleLabel('TA')}</span>,
+    label: `${roleLabel('TA')} (TA)`,
+    sublabel: 'Assigned to TA / Purchaser roster and vessel ownership',
+    badge: <span className="badge-rank-ta">TA</span>,
   },
 ];
 
@@ -168,6 +168,24 @@ export function UserModal({ user, onClose }: Props) {
   const [error, setError] = useState<string | null>(null);
   const queryClient = useQueryClient();
 
+  const vesselsQuery = useQuery({
+    queryKey: ['admin-vessels'],
+    queryFn: () => api.get<Vessel[]>('/vessels?include_inactive=true'),
+    enabled: isEdit,
+  });
+
+  const assignedVessels = isEdit
+    ? (vesselsQuery.data ?? []).flatMap((v) => {
+        const roles: { name: string; role: 'TSI' | 'TA' }[] = [];
+        if (v.assignedTsiId === user.id) roles.push({ name: v.name, role: 'TSI' });
+        if (v.assignedTaId === user.id) roles.push({ name: v.name, role: 'TA' });
+        return roles;
+      })
+    : [];
+
+  const hasRankMismatch =
+    assignedVessels.some((av) => av.role !== rank) || (!isActive && assignedVessels.length > 0);
+
   const moduleStateMap: Record<ModuleKey, { value: boolean; set: (val: boolean) => void }> = {
     canAccessPi: { value: canAccessPi, set: setCanAccessPi },
     canAccessPir: { value: canAccessPir, set: setCanAccessPir },
@@ -220,7 +238,14 @@ export function UserModal({ user, onClose }: Props) {
           }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['users'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-vessels'] });
+      queryClient.invalidateQueries({ queryKey: ['vessels'] });
       queryClient.invalidateQueries({ queryKey: ['audit-log'] });
+      queryClient.invalidateQueries({ queryKey: ['pending-items'] });
+      queryClient.invalidateQueries({ queryKey: ['pending-items-dashboard-summary'] });
+      queryClient.invalidateQueries({ queryKey: ['pending-items-stage-summary'] });
+      queryClient.invalidateQueries({ queryKey: ['pending-items-counts'] });
+      queryClient.invalidateQueries({ queryKey: ['pending-items-filter-options'] });
       onClose();
     },
     onError: (err) => setError(err instanceof ApiError ? err.message : 'Failed to save user.'),
@@ -351,15 +376,40 @@ export function UserModal({ user, onClose }: Props) {
                   </div>
 
                   <div className="user-modal-field">
-                    <label>Rank (Pending Items Roster)</label>
+                    <label>TSI / TA Role (Pending Items &amp; Vessel Owner)</label>
                     <ModernDropdown
                       options={RANK_OPTIONS}
                       value={rank}
                       onChange={(val) => setRank(val)}
-                      ariaLabel="Select rank assignment"
+                      ariaLabel="Select TSI or TA role"
                     />
                   </div>
                 </div>
+
+                {isEdit && assignedVessels.length > 0 && (
+                  <div style={{ marginTop: 14 }}>
+                    <div style={{ fontSize: 12, fontWeight: 600, color: '#475569', marginBottom: 6 }}>
+                      Assigned Fleet Vessels ({assignedVessels.length})
+                    </div>
+                    <div className="user-vessels-list" style={{ maxWidth: '100%' }}>
+                      {assignedVessels.map((av) => (
+                        <span key={`${av.role}-${av.name}`} className={`user-vessel-chip ${av.role.toLowerCase()}`}>
+                          {av.name} ({av.role})
+                        </span>
+                      ))}
+                    </div>
+                    {hasRankMismatch && (
+                      <div className="user-rank-warning-banner">
+                        <AlertCircleIcon />
+                        <span>
+                          {!isActive
+                            ? 'Deactivating this user leaves those vessels assigned to an inactive account. Reassign them in Vessel Management.'
+                            : 'This user’s new TSI/TA role no longer matches their current vessel assignment(s). Update those vessels in Vessel Management if needed.'}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {isEdit && (
                   <div style={{ marginTop: 14 }}>
