@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import date
 from decimal import Decimal
 from io import BytesIO
 import sys
@@ -27,6 +28,7 @@ from app.schemas.pending_items import (
     VendorPaymentVendorRow,
 )
 from app.services.vendor_payment_export import (
+    VendorPaymentInvoiceItem,
     build_vendor_payment_workbook,
     filter_and_sort_vendor_payment,
 )
@@ -104,6 +106,59 @@ def _sample_summary(fleet: str = "amns") -> VendorPaymentSummaryResponse:
     return VendorPaymentSummaryResponse(fleet=fleet, vendors=vendors, totals=totals)
 
 
+def _sample_invoices() -> list[VendorPaymentInvoiceItem]:
+    return [
+        VendorPaymentInvoiceItem(
+            vendor_name="ALPHA MARINE SUPPLIES PRIVATE LIMITED",
+            invoice_no="INV-1001",
+            vendor_invoice_no="VINV-USD-1",
+            vessel_name="AMNS POLAR",
+            po_nos="PO-001",
+            invoice_date=date(2026, 11, 20),
+            currency="USD",
+            amount=Decimal("1500.50"),
+            approval_status="Finally Approved",
+            is_paid=True,
+        ),
+        VendorPaymentInvoiceItem(
+            vendor_name="ALPHA MARINE SUPPLIES PRIVATE LIMITED",
+            invoice_no="INV-1002",
+            vendor_invoice_no="VINV-USD-2",
+            vessel_name="AMNS TUFMAX",
+            po_nos="PO-002",
+            invoice_date=date(2026, 11, 21),
+            currency="USD",
+            amount=Decimal("500.00"),
+            approval_status="Finally Approved",
+            is_paid=False,
+        ),
+        VendorPaymentInvoiceItem(
+            vendor_name="ALPHA MARINE SUPPLIES PRIVATE LIMITED",
+            invoice_no="INV-1003",
+            vendor_invoice_no="VINV-INR-1",
+            vessel_name="AMNSI MAXIMUS",
+            po_nos="PO-003",
+            invoice_date=date(2026, 11, 22),
+            currency="INR",
+            amount=Decimal("25000.00"),
+            approval_status="Finally Approved",
+            is_paid=True,
+        ),
+        VendorPaymentInvoiceItem(
+            vendor_name="BETA NAVIGATION SERVICES",
+            invoice_no="INV-2001",
+            vendor_invoice_no="VINV-EUR-1",
+            vessel_name="AMNSI STALLION",
+            po_nos="PO-004",
+            invoice_date=date(2026, 11, 25),
+            currency="EUR",
+            amount=Decimal("800.00"),
+            approval_status="Finally Approved",
+            is_paid=True,
+        ),
+    ]
+
+
 def _get_sync(asgi_app, path: str, params: dict[str, str]):
     qs = urlencode(params).encode("utf-8")
 
@@ -172,13 +227,18 @@ class VendorPaymentExportTests(unittest.TestCase):
         self.assertEqual(totals.currency_totals[0].currency, "EUR")
         self.assertEqual(totals.currency_totals[0].paid_amount, Decimal("800.00"))
 
-    def test_workbook_renders_ui_headers_merges_and_totals(self) -> None:
+    def test_workbook_renders_ui_headers_merges_hyperlinks_and_detail_sheets(self) -> None:
+        invoices = _sample_invoices()
         wb = build_vendor_payment_workbook(
-            [_sample_summary("amns"), _sample_summary("other")],
+            [_sample_summary("amns")],
+            invoices_by_fleet={"amns": invoices},
             sort_by="invoiceCount",
             sort_dir="desc",
         )
-        self.assertEqual(wb.sheetnames, ["AMNS Vessels", "Other Vessels"])
+        self.assertEqual(
+            wb.sheetnames,
+            ["AMNS Vessels", "Vendor - All Invoices", "Vendor - Paid", "Vendor - Unpaid"],
+        )
 
         ws = wb["AMNS Vessels"]
         # Colored group headers & sub-headers
@@ -212,18 +272,65 @@ class VendorPaymentExportTests(unittest.TestCase):
         self.assertEqual(ws["E7"].value, 25000.0)
         self.assertEqual(ws["G7"].value, "—")
 
-        # Single-currency vendor BETA spans row 8; Grand Total spans rows 9-11 (EUR, INR, USD)
+        # Hyperlinks jump straight to matching detail sheets & vendor block row
+        self.assertIsNotNone(ws["A6"].hyperlink)
+        self.assertTrue(ws["A6"].hyperlink.location.startswith("'Vendor - All Invoices'!A"))
+        self.assertIsNotNone(ws["B6"].hyperlink)
+        self.assertTrue(ws["B6"].hyperlink.location.startswith("'Vendor - All Invoices'!A"))
+        self.assertIsNotNone(ws["D6"].hyperlink)
+        self.assertTrue(ws["D6"].hyperlink.location.startswith("'Vendor - Paid'!A"))
+        self.assertIsNotNone(ws["F6"].hyperlink)
+        self.assertTrue(ws["F6"].hyperlink.location.startswith("'Vendor - Unpaid'!A"))
+        self.assertIsNotNone(ws["E6"].hyperlink)
+        self.assertTrue(ws["E6"].hyperlink.location.startswith("'Vendor - Paid'!A"))
+        self.assertIsNotNone(ws["G6"].hyperlink)
+        self.assertTrue(ws["G6"].hyperlink.location.startswith("'Vendor - Unpaid'!A"))
+
+        # Single-currency vendor BETA spans row 8; Grand Total spans rows 9-11
         self.assertEqual(ws["A8"].value, "BETA NAVIGATION SERVICES")
         self.assertEqual(ws["A9"].value, "GRAND TOTAL")
         self.assertIn("A9:A11", merged)
+        self.assertEqual(ws["B9"].hyperlink.location, "'Vendor - All Invoices'!A1")
+        self.assertEqual(ws["D9"].hyperlink.location, "'Vendor - Paid'!A1")
+        self.assertEqual(ws["F9"].hyperlink.location, "'Vendor - Unpaid'!A1")
         self.assertEqual(ws.freeze_panes, "A6")
 
+        # Verify detail sheet content (newest invoice_date first within currency) and 'Back to Ledger' link
+        ws_all = wb["Vendor - All Invoices"]
+        self.assertEqual(ws_all["A1"].hyperlink.location, "'AMNS Vessels'!A1")
+        self.assertIn("ALPHA MARINE SUPPLIES PRIVATE LIMITED", str(ws_all["A4"].value))
+        self.assertEqual(ws_all["C6"].value, "INV-1002")
+        self.assertEqual(ws_all["I6"].value, "UNPAID")
+        self.assertEqual(ws_all["C7"].value, "INV-1001")
+        self.assertEqual(ws_all["I7"].value, "PAID")
+        self.assertEqual(ws_all["C8"].value, "INV-1003")
+        self.assertEqual(ws_all["I8"].value, "PAID")
+
+        # Hyperlink targets resolve cleanly back to existing detail blocks
+        for col in ("A", "B", "D", "E", "F", "G", "H"):
+            link = ws[f"{col}6"].hyperlink
+            self.assertIsNotNone(link)
+            tgt_sheet, tgt_coord = link.location.split("!", 1)
+            tgt_ws = wb[tgt_sheet.strip("'")]
+            self.assertIsNotNone(tgt_ws[tgt_coord].value)
+
+        ws_unpaid = wb["Vendor - Unpaid"]
+        self.assertEqual(ws_unpaid["A1"].hyperlink.location, "'AMNS Vessels'!A1")
+        self.assertEqual(ws_unpaid["C6"].value, "INV-1002")
+        self.assertEqual(ws_unpaid["I6"].value, "UNPAID")
+
     def test_empty_filtered_workbook(self) -> None:
-        wb = build_vendor_payment_workbook([_sample_summary("other")], search="NO_SUCH_VENDOR")
+        wb = build_vendor_payment_workbook(
+            [_sample_summary("other")],
+            invoices_by_fleet={"other": []},
+            search="NO_SUCH_VENDOR",
+        )
         ws = wb["Other Vessels"]
         self.assertEqual(ws["A6"].value, "No vendors match the selected filters.")
+        ws_all = wb["Vendor - All Invoices"]
+        self.assertEqual(ws_all["A1"].hyperlink.location, "'Other Vessels'!A1")
 
-    def test_export_endpoints_return_valid_xlsx_for_amns_other_and_both(self) -> None:
+    def test_export_endpoints_return_valid_xlsx_with_detail_links_for_amns_other_and_both(self) -> None:
         dummy_user = User(
             email="test-viewer@ozellar.com",
             password_hash="x",
@@ -234,11 +341,33 @@ class VendorPaymentExportTests(unittest.TestCase):
         prev_override = app.dependency_overrides.get(get_current_user)
         app.dependency_overrides[get_current_user] = lambda: dummy_user
         try:
-            for fleet, expected_sheets, expected_filename in (
-                ("amns", ["AMNS Vessels"], "AMNS_Vessels_Vendor_Payment_Ledger.xlsx"),
-                ("other", ["Other Vessels"], "Other_Vessels_Vendor_Payment_Ledger.xlsx"),
-                ("both", ["AMNS Vessels", "Other Vessels"], "All_Fleets_Vendor_Payment_Ledger.xlsx"),
-            ):
+            cases = (
+                (
+                    "amns",
+                    ["AMNS Vessels", "Vendor - All Invoices", "Vendor - Paid", "Vendor - Unpaid"],
+                    "AMNS_Vessels_Vendor_Payment_Ledger.xlsx",
+                ),
+                (
+                    "other",
+                    ["Other Vessels", "Vendor - All Invoices", "Vendor - Paid", "Vendor - Unpaid"],
+                    "Other_Vessels_Vendor_Payment_Ledger.xlsx",
+                ),
+                (
+                    "both",
+                    [
+                        "AMNS Vessels",
+                        "Other Vessels",
+                        "AMNS - All Invoices",
+                        "AMNS - Paid",
+                        "AMNS - Unpaid",
+                        "Other - All Invoices",
+                        "Other - Paid",
+                        "Other - Unpaid",
+                    ],
+                    "All_Fleets_Vendor_Payment_Ledger.xlsx",
+                ),
+            )
+            for fleet, expected_sheets, expected_filename in cases:
                 status_code, headers, body = _get_sync(
                     app,
                     "/api/pending-items/vendor-payment-summary/export",
@@ -248,6 +377,11 @@ class VendorPaymentExportTests(unittest.TestCase):
                 self.assertIn(expected_filename, headers.get("content-disposition", ""))
                 wb = load_workbook(BytesIO(body))
                 self.assertEqual(wb.sheetnames, expected_sheets)
+
+                first_ledger = wb[expected_sheets[0]]
+                # Live DB has vendors -> first data row A6 & B6 must have clickable hyperlinks
+                self.assertIsNotNone(first_ledger["A6"].hyperlink)
+                self.assertIsNotNone(first_ledger["B6"].hyperlink)
         finally:
             if prev_override is None:
                 app.dependency_overrides.pop(get_current_user, None)

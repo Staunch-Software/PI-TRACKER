@@ -29,7 +29,7 @@ from app.models.pending_weekly_snapshot import PendingWeeklySnapshot
 from app.models.user import User
 from app.models.vendor_master_entry import VendorMasterEntry
 from app.services import vessel_owners
-from app.services.vendor_payment_export import build_vendor_payment_workbook
+from app.services.vendor_payment_export import VendorPaymentInvoiceItem, build_vendor_payment_workbook
 from app.services.pi_reminder_mailer import send_mail, validate_recipient_emails
 from app.services.po_scraper.scraper import _EXCLUDED_CATEGORIES, _normalize_category
 from app.schemas.common import PaginatedResult
@@ -2699,30 +2699,8 @@ def _normalize_currency(code: str | None) -> str:
     return c or "UNK"
 
 
-def _compute_vendor_payment_summary(db: Session, fleet: str, search: str | None) -> VendorPaymentSummaryResponse:
-    """Vendor-wise paid vs unpaid invoice totals for the Vendor Payment tab — Finally Approved
-    invoices only, on both sides, so the two fleet segments are apples-to-apples (an invoice still
-    awaiting approval isn't in anyone's pay cycle yet, so it shouldn't show as "unpaid").
-
-    'amns' reads approved_invoice_entries — scraped from SmartPAL's own "Finally Approved" tab for
-    the 4 AMNS-fleet vessels (see ApprovedInvoiceEntry's docstring), so every row already qualifies
-    by construction; payment_status there is app-managed.
-
-    'other' reads smartpal_invoice_entries.paid_status for every vessel OUTSIDE the AMNS set —
-    confirmed by the user 2026-12-01 to be fully scraped fleet-wide (see SmartpalInvoiceEntry's
-    docstring) — but that table holds every approval status (Pending Approval, Approved, Disputed,
-    Rejected, Finally Approved, ...), so it's filtered down to status == "Finally Approved" here,
-    the same terminal state approved_invoice_entries is already scoped to (see _APPROVED_STATUSES's
-    comment above: "Finally Approved" is a terminal state, confirmed with the user 2026-11-26).
-
-    Crew-category invoices are excluded on both sides the same way the Invoice-stage pending-items
-    query above does: primarily by the invoice's own category_name, with the excluded_category_pos
-    lookup (po_nos) as a backup for rows scraped before category_name existed as a column.
-
-    Amounts are kept per-currency throughout (same no-cross-currency-conversion stance as the rest
-    of the app) and aggregated in Python rather than SQL, same convention as
-    _resolve_vendor_email's "cheap at this table size" comment above.
-    """
+def _fetch_vendor_payment_invoices(db: Session, fleet: str) -> list[VendorPaymentInvoiceItem]:
+    """Loads eligible Finally Approved non-crew invoices for 'amns' or 'other' fleet."""
     excluded_po_nos = {r[0] for r in db.query(ExcludedCategoryPo.po_no).all()}
 
     def _is_crew_category(category_name: str | None, po_nos: str | None) -> bool:
@@ -2730,43 +2708,80 @@ def _compute_vendor_payment_summary(db: Session, fleet: str, search: str | None)
             return True
         return bool(po_nos) and any(p.strip() in excluded_po_nos for p in po_nos.split(","))
 
-    # (vendor_name, currency) -> [paid_amount, unpaid_amount, paid_count, unpaid_count]
-    buckets: dict[tuple[str, str], list] = defaultdict(lambda: [Decimal("0"), Decimal("0"), 0, 0])
+    items: list[VendorPaymentInvoiceItem] = []
 
     if fleet == "amns":
         rows = db.query(
             ApprovedInvoiceEntry.vendor_name,
+            ApprovedInvoiceEntry.invoice_no,
+            ApprovedInvoiceEntry.vendor_invoice_no,
+            ApprovedInvoiceEntry.vessel_name,
+            ApprovedInvoiceEntry.po_nos,
+            ApprovedInvoiceEntry.invoice_date,
             ApprovedInvoiceEntry.currency_code,
             ApprovedInvoiceEntry.amount,
+            ApprovedInvoiceEntry.status,
             ApprovedInvoiceEntry.payment_status,
             ApprovedInvoiceEntry.category_name,
-            ApprovedInvoiceEntry.po_nos,
         ).all()
-        for vendor_name, currency_code, amount, payment_status, category_name, po_nos in rows:
+        for (
+            vendor_name,
+            invoice_no,
+            vendor_invoice_no,
+            vessel_name,
+            po_nos,
+            invoice_date,
+            currency_code,
+            amount,
+            inv_status,
+            payment_status,
+            category_name,
+        ) in rows:
             if not vendor_name or not vendor_name.strip():
                 continue
             if _is_crew_category(category_name, po_nos):
                 continue
-            key = (vendor_name.strip(), _normalize_currency(currency_code))
-            bucket = buckets[key]
-            if payment_status == "PAID":
-                bucket[0] += amount or Decimal("0")
-                bucket[2] += 1
-            else:
-                bucket[1] += amount or Decimal("0")
-                bucket[3] += 1
+            items.append(
+                VendorPaymentInvoiceItem(
+                    vendor_name=vendor_name.strip(),
+                    invoice_no=invoice_no,
+                    vendor_invoice_no=vendor_invoice_no,
+                    vessel_name=vessel_name,
+                    po_nos=po_nos,
+                    invoice_date=invoice_date,
+                    currency=_normalize_currency(currency_code),
+                    amount=amount or Decimal("0"),
+                    approval_status=inv_status,
+                    is_paid=(payment_status == "PAID"),
+                )
+            )
     elif fleet == "other":
         rows = db.query(
             SmartpalInvoiceEntry.vendor_name,
+            SmartpalInvoiceEntry.invoice_no,
+            SmartpalInvoiceEntry.vendor_invoice_no,
+            SmartpalInvoiceEntry.vessel_name,
+            SmartpalInvoiceEntry.po_nos,
+            SmartpalInvoiceEntry.invoice_date,
             SmartpalInvoiceEntry.currency_code,
             SmartpalInvoiceEntry.amount,
-            SmartpalInvoiceEntry.paid_status,
-            SmartpalInvoiceEntry.vessel_name,
             SmartpalInvoiceEntry.status,
+            SmartpalInvoiceEntry.paid_status,
             SmartpalInvoiceEntry.category_name,
-            SmartpalInvoiceEntry.po_nos,
         ).all()
-        for vendor_name, currency_code, amount, paid_status, vessel_name, inv_status, category_name, po_nos in rows:
+        for (
+            vendor_name,
+            invoice_no,
+            vendor_invoice_no,
+            vessel_name,
+            po_nos,
+            invoice_date,
+            currency_code,
+            amount,
+            inv_status,
+            paid_status,
+            category_name,
+        ) in rows:
             if not vendor_name or not vendor_name.strip():
                 continue
             vessel_upper = (vessel_name or "").strip().upper()
@@ -2776,20 +2791,45 @@ def _compute_vendor_payment_summary(db: Session, fleet: str, search: str | None)
                 continue
             if _is_crew_category(category_name, po_nos):
                 continue
-            key = (vendor_name.strip(), _normalize_currency(currency_code))
-            bucket = buckets[key]
-            if (paid_status or "").strip().upper() == "PAID":
-                bucket[0] += amount or Decimal("0")
-                bucket[2] += 1
-            else:
-                bucket[1] += amount or Decimal("0")
-                bucket[3] += 1
+            items.append(
+                VendorPaymentInvoiceItem(
+                    vendor_name=vendor_name.strip(),
+                    invoice_no=invoice_no,
+                    vendor_invoice_no=vendor_invoice_no,
+                    vessel_name=vessel_name,
+                    po_nos=po_nos,
+                    invoice_date=invoice_date,
+                    currency=_normalize_currency(currency_code),
+                    amount=amount or Decimal("0"),
+                    approval_status=inv_status,
+                    is_paid=((paid_status or "").strip().upper() == "PAID"),
+                )
+            )
     else:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="fleet must be 'amns' or 'other'")
 
-    if search:
-        q = search.strip().casefold()
-        buckets = {key: val for key, val in buckets.items() if q in key[0].casefold()}
+    return items
+
+
+def _aggregate_vendor_payment_summary(
+    fleet: str,
+    invoices: list[VendorPaymentInvoiceItem],
+    search: str | None,
+) -> VendorPaymentSummaryResponse:
+    # (vendor_name, currency) -> [paid_amount, unpaid_amount, paid_count, unpaid_count]
+    buckets: dict[tuple[str, str], list] = defaultdict(lambda: [Decimal("0"), Decimal("0"), 0, 0])
+    q = search.strip().casefold() if search else None
+
+    for itm in invoices:
+        if q and q not in itm.vendor_name.casefold():
+            continue
+        bucket = buckets[(itm.vendor_name, itm.currency)]
+        if itm.is_paid:
+            bucket[0] += itm.amount
+            bucket[2] += 1
+        else:
+            bucket[1] += itm.amount
+            bucket[3] += 1
 
     vendor_currencies: dict[str, list[VendorPaymentCurrencyTotal]] = defaultdict(list)
     vendor_counts: dict[str, list[int]] = defaultdict(lambda: [0, 0])  # [paid_count, unpaid_count]
@@ -2850,6 +2890,13 @@ def _compute_vendor_payment_summary(db: Session, fleet: str, search: str | None)
     return VendorPaymentSummaryResponse(fleet=fleet, vendors=vendor_rows, totals=totals)
 
 
+def _compute_vendor_payment_summary(db: Session, fleet: str, search: str | None) -> VendorPaymentSummaryResponse:
+    """Vendor-wise paid vs unpaid invoice totals for the Vendor Payment tab (Finally Approved
+    non-crew invoices, keeping amounts per currency)."""
+    invoices = _fetch_vendor_payment_invoices(db, fleet)
+    return _aggregate_vendor_payment_summary(fleet, invoices, search)
+
+
 @router.get("/vendor-payment-summary", response_model=VendorPaymentSummaryResponse)
 def get_vendor_payment_summary(
     db: Session = Depends(get_db),
@@ -2872,14 +2919,14 @@ def export_vendor_payment_summary(
     ),
     sort_dir: str = Query(default="desc", pattern="^(asc|desc)$"),
 ) -> StreamingResponse:
-    """Exports the Vendor Payment Detailed ledger table for AMNS Vessels, Other Vessels, or both
-    with the same grouped colored headers, currency breakdown rows, filters, sort order, and totals."""
+    """Exports the Vendor Payment Detailed ledger table for AMNS Vessels, Other Vessels, or both,
+    along with clickable drill-down invoice detail sheets (All / Paid / Unpaid)."""
     fleets = ("amns", "other") if fleet == "both" else (fleet,)
-    # Pass search=None into _compute_vendor_payment_summary so filter_and_sort_vendor_payment runs
-    # one unified filter pipeline across search, status, currency, and sort.
-    summaries = [_compute_vendor_payment_summary(db, f, None) for f in fleets]
+    invoices_by_fleet = {f: _fetch_vendor_payment_invoices(db, f) for f in fleets}
+    summaries = [_aggregate_vendor_payment_summary(f, invoices_by_fleet[f], None) for f in fleets]
     workbook = build_vendor_payment_workbook(
         summaries,
+        invoices_by_fleet=invoices_by_fleet,
         search=search,
         status_filter=status_filter,
         currency_filter=currency,

@@ -1,9 +1,17 @@
-"""Excel workbook builder for the Vessel/Purchase Manager -> Vendor Payment detail table."""
+"""Excel workbook builder for the Vessel/Purchase Manager -> Vendor Payment detail table.
+
+Generates an interactive multi-sheet Excel workbook mirroring VendorPaymentPage's Detailed Ledger:
+  - Ledger summary sheet(s) (`AMNS Vessels`, `Other Vessels`) matching the exact 2-tier colored UI table
+  - Drill-down invoice detail sheets grouped into dedicated Vendor cards (`All Invoices`, `Paid`, `Unpaid`)
+  - Clickable hyperlinks on vendor names, invoice counts, paid/unpaid counts & amounts, and grand totals
+  - 'Back to Ledger' navigation button on every detail sheet
+"""
 
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import date, datetime
 from decimal import Decimal
 import math
 from typing import Literal
@@ -11,6 +19,7 @@ from typing import Literal
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.hyperlink import Hyperlink
 
 from app.schemas.pending_items import (
     VendorPaymentCurrencyTotal,
@@ -20,6 +29,23 @@ from app.schemas.pending_items import (
 )
 
 FleetKey = Literal["amns", "other"]
+
+
+@dataclass(slots=True)
+class VendorPaymentInvoiceItem:
+    """Normalized invoice row used for both fleet aggregation and Excel invoice drill-down."""
+
+    vendor_name: str
+    invoice_no: str | None
+    vendor_invoice_no: str | None
+    vessel_name: str | None
+    po_nos: str | None
+    invoice_date: date | None
+    currency: str
+    amount: Decimal
+    approval_status: str | None
+    is_paid: bool
+
 
 # Maps currency codes to the exact UI pill background & foreground hex colors from PendingItems.css
 _CURRENCY_STYLE_MAP: dict[str, tuple[str, str]] = {
@@ -50,7 +76,7 @@ _CURRENCY_FALLBACK_PALETTE: tuple[tuple[str, str], ...] = (
     ("F0F9FF", "0369A1"),
 )
 
-_COLUMN_WIDTHS: dict[int, float] = {
+_LEDGER_COLUMN_WIDTHS: dict[int, float] = {
     1: 40,  # Vendor
     2: 12,  # Invoices
     3: 12,  # Currency
@@ -62,6 +88,18 @@ _COLUMN_WIDTHS: dict[int, float] = {
     9: 14,  # Overall -> % Paid
 }
 
+_DETAIL_COLUMNS: tuple[tuple[str, float, str], ...] = (
+    ("Sl No.", 9, "center"),
+    ("Vessel", 22, "left"),
+    ("Invoice No.", 19, "center"),
+    ("Vendor Inv. No.", 22, "center"),
+    ("PO No(s)", 22, "center"),
+    ("Invoice Date", 15, "center"),
+    ("Currency", 12, "center"),
+    ("Amount", 18, "right"),
+    ("Payment Status", 16, "center"),
+)
+
 
 def _currency_colors(currency: str) -> tuple[str, str]:
     code = (currency or "USD").strip().upper()
@@ -71,6 +109,12 @@ def _currency_colors(currency: str) -> tuple[str, str]:
     for ch in code:
         h = (h * 31 + ord(ch)) % len(_CURRENCY_FALLBACK_PALETTE)
     return _CURRENCY_FALLBACK_PALETTE[h]
+
+
+def _set_link(cell, sheet_name: str, target_coord: str = "A1", font: Font | None = None) -> None:
+    cell.hyperlink = Hyperlink(ref=cell.coordinate, location=f"'{sheet_name}'!{target_coord}")
+    if font is not None:
+        cell.font = font
 
 
 def _style_box(
@@ -219,6 +263,281 @@ def filter_and_sort_vendor_payment(
     return filtered, totals, True
 
 
+def _build_invoice_detail_sheet(
+    ws,
+    *,
+    ledger_sheet_name: str,
+    fleet_label: str,
+    banner_title: str,
+    banner_hex: str,
+    vendors_order: list[VendorPaymentVendorRow],
+    invoices_by_vendor: dict[str, list[VendorPaymentInvoiceItem]],
+    currency_filter: str | None,
+) -> tuple[dict[str, int], dict[tuple[str, str], int]]:
+    """Builds a Vendor-grouped invoice detail sheet matching Pending Items' Vendor - All Details style."""
+    num_cols = len(_DETAIL_COLUMNS)
+    ws.views.sheetView[0].showGridLines = True
+
+    align_left = Alignment(horizontal="left", vertical="center", wrap_text=True)
+    align_center = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    align_right = Alignment(horizontal="right", vertical="center")
+    align_map = {"left": align_left, "center": align_center, "right": align_right}
+
+    for col_idx, (_col_name, width, _al) in enumerate(_DETAIL_COLUMNS, start=1):
+        ws.column_dimensions[get_column_letter(col_idx)].width = width
+
+    side_thin = Side(style="thin", color="E2E8F0")
+    border_cell = Border(left=side_thin, right=side_thin, top=side_thin, bottom=side_thin)
+    border_sub = Border(
+        top=Side(style="thin", color="CBD5E1"),
+        bottom=Side(style="medium", color="94A3B8"),
+        left=side_thin,
+        right=side_thin,
+    )
+
+    # Row 1: 'Back to Ledger' Button + Colored Title Banner
+    ws.row_dimensions[1].height = 34
+    ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=2)
+    btn_back = ws.cell(row=1, column=1, value=f"⟵ Back to {fleet_label}")
+    font_back = Font(name="Calibri", size=10.5, bold=True, color="FFFFFFFF")
+    _style_box(
+        ws, 1, 1, 2, 1,
+        fill=PatternFill("solid", fgColor="1E293B"),
+        font=font_back,
+        alignment=align_center,
+        right=Side(style="medium", color="FFFFFF"),
+    )
+    _set_link(btn_back, ledger_sheet_name, "A1", font=font_back)
+
+    ws.merge_cells(start_row=1, start_column=3, end_row=1, end_column=num_cols)
+    ws.cell(row=1, column=3, value=banner_title)
+    _style_box(
+        ws, 3, 1, num_cols, 1,
+        fill=PatternFill("solid", fgColor=banner_hex),
+        font=Font(name="Calibri", size=13, bold=True, color="FFFFFFFF"),
+        alignment=align_center,
+    )
+
+    # Count rendered invoices in this detail sheet
+    rendered_vendors = [v for v in vendors_order if invoices_by_vendor.get(v.vendor_name)]
+    total_inv_count = sum(len(invoices_by_vendor[v.vendor_name]) for v in rendered_vendors)
+
+    # Row 2: Subtitle
+    ws.merge_cells(start_row=2, start_column=1, end_row=2, end_column=num_cols)
+    ws.row_dimensions[2].height = 20
+    subtitle_txt = (
+        f"{total_inv_count} invoice(s) across {len(rendered_vendors)} vendor(s)   |   "
+        f"Organized into Vendor Invoice Blocks   |   Click '⟵ Back to {fleet_label}' in A1 anytime"
+    )
+    ws.cell(row=2, column=1, value=subtitle_txt)
+    _style_box(
+        ws, 1, 2, num_cols, 2,
+        fill=PatternFill("solid", fgColor="F1F5F9"),
+        font=Font(name="Calibri", size=9.5, italic=True, color="FF475569"),
+        alignment=align_center,
+        bottom=Side(style="thin", color="CBD5E1"),
+    )
+
+    ws.row_dimensions[3].height = 7
+
+    vendor_block_map: dict[str, int] = {}
+    vendor_curr_map: dict[tuple[str, str], int] = {}
+    curr_r = 4
+
+    fill_white = PatternFill("solid", fgColor="FFFFFF")
+    fill_zebra = PatternFill("solid", fgColor="F8FAFC")
+    fill_sub = PatternFill("solid", fgColor="F1F5F9")
+    fill_vendor_hdr = PatternFill("solid", fgColor="1E293B")
+    fill_subhdr = PatternFill("solid", fgColor="334155")
+    fill_paid_pill = PatternFill("solid", fgColor="ECFDF5")
+    fill_unpaid_pill = PatternFill("solid", fgColor="FEF2F2")
+
+    font_block_hdr = Font(name="Calibri", size=10.5, bold=True, color="FFFFFFFF")
+    font_subhdr = Font(name="Calibri", size=9.5, bold=True, color="FFFFFFFF")
+    font_data = Font(name="Calibri", size=10, color="FF334155")
+    font_data_bold = Font(name="Calibri", size=10, bold=True, color="FF0F172A")
+    font_paid = Font(name="Calibri", size=10, bold=True, color="FF047857")
+    font_unpaid = Font(name="Calibri", size=10, bold=True, color="FFDC2626")
+    font_sub = Font(name="Calibri", size=10, bold=True, color="FF0F172A")
+
+    if not rendered_vendors:
+        ws.merge_cells(start_row=curr_r, start_column=1, end_row=curr_r, end_column=num_cols)
+        ws.row_dimensions[curr_r].height = 26
+        ws.cell(row=curr_r, column=1, value="— No invoices match this view under the current filters —")
+        _style_box(
+            ws, 1, curr_r, num_cols, curr_r,
+            fill=fill_white,
+            font=Font(name="Calibri", size=10, italic=True, color="FF64748B"),
+            alignment=align_center,
+            top=side_thin,
+            bottom=side_thin,
+        )
+        ws.freeze_panes = "A4"
+        ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE
+        ws.page_setup.paperSize = ws.PAPERSIZE_A4
+        ws.sheet_properties.pageSetUpPr.fitToPage = True
+        ws.page_setup.fitToWidth = 1
+        ws.page_setup.fitToHeight = 0
+        return vendor_block_map, vendor_curr_map
+
+    for vendor in rendered_vendors:
+        v_name = vendor.vendor_name
+        raw_items = list(invoices_by_vendor.get(v_name, []))
+        # Order invoices cleanly by vendor's currency order (largest/primary currency first) then newest date
+        curr_rank = {
+            ct.currency: idx
+            for idx, ct in enumerate(
+                ct for ct in vendor.currency_totals if (not currency_filter or ct.currency == currency_filter)
+            )
+        }
+        raw_items.sort(
+            key=lambda itm: (
+                curr_rank.get(itm.currency, 999),
+                -(itm.invoice_date.toordinal() if itm.invoice_date else 0),
+                itm.invoice_no or itm.vendor_invoice_no or "",
+            )
+        )
+
+        vessels = sorted({itm.vessel_name.strip() for itm in raw_items if itm.vessel_name and itm.vessel_name.strip()})
+        vessels_txt = ", ".join(vessels[:5]) + (f" (+{len(vessels) - 5} more)" if len(vessels) > 5 else "")
+        vessels_txt = vessels_txt or "—"
+
+        # 1. Prominent Vendor Card Banner (jump target for hyperlinks)
+        ws.row_dimensions[curr_r].height = 26
+        ws.merge_cells(start_row=curr_r, start_column=1, end_row=curr_r, end_column=num_cols)
+        ws.cell(
+            row=curr_r,
+            column=1,
+            value=f"  ■  {v_name}   |   {len(raw_items)} Invoice(s)   |   Vessels: {vessels_txt}",
+        )
+        _style_box(
+            ws, 1, curr_r, num_cols, curr_r,
+            fill=fill_vendor_hdr,
+            font=font_block_hdr,
+            alignment=align_left,
+        )
+        vendor_block_map[v_name] = curr_r
+        curr_r += 1
+
+        # 2. Mini Column Header Bar
+        ws.row_dimensions[curr_r].height = 21
+        for col_idx, (col_title, _w, _al) in enumerate(_DETAIL_COLUMNS, start=1):
+            c = ws.cell(row=curr_r, column=col_idx, value=col_title)
+            c.fill = fill_subhdr
+            c.font = font_subhdr
+            c.alignment = align_center
+            c.border = border_cell
+        curr_r += 1
+
+        # 3. Invoice Data Rows
+        curr_sums: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
+        for idx, itm in enumerate(raw_items, start=1):
+            if (v_name, itm.currency) not in vendor_curr_map:
+                # Jump slightly above (to the block header if first currency, else exact currency start)
+                vendor_curr_map[(v_name, itm.currency)] = vendor_block_map[v_name] if idx == 1 else curr_r
+
+            ws.row_dimensions[curr_r].height = 20
+            row_bg = fill_white if idx % 2 != 0 else fill_zebra
+            curr_bg_hex, curr_fg_hex = _currency_colors(itm.currency)
+            curr_sums[itm.currency] += itm.amount or Decimal("0")
+
+            inv_date_val = itm.invoice_date
+            if isinstance(inv_date_val, datetime):
+                inv_date_val = inv_date_val.date()
+
+            cells_spec = [
+                (1, idx, align_center, font_data_bold, row_bg, "#,##0"),
+                (2, itm.vessel_name or "—", align_left, font_data_bold, row_bg, None),
+                (3, itm.invoice_no or "—", align_center, font_data_bold, row_bg, None),
+                (4, itm.vendor_invoice_no or "—", align_center, font_data, row_bg, None),
+                (5, itm.po_nos or "—", align_center, font_data, row_bg, None),
+                (
+                    6,
+                    inv_date_val if isinstance(inv_date_val, date) else "—",
+                    align_center,
+                    font_data,
+                    row_bg,
+                    "DD-MMM-YYYY" if isinstance(inv_date_val, date) else None,
+                ),
+                (
+                    7,
+                    itm.currency,
+                    align_center,
+                    Font(name="Calibri", size=9.5, bold=True, color=f"FF{curr_fg_hex}"),
+                    PatternFill("solid", fgColor=curr_bg_hex),
+                    None,
+                ),
+                (
+                    8,
+                    float(itm.amount or 0),
+                    align_right,
+                    font_paid if itm.is_paid else font_unpaid,
+                    row_bg,
+                    "#,##0.00",
+                ),
+                (
+                    9,
+                    "PAID" if itm.is_paid else "UNPAID",
+                    align_center,
+                    font_paid if itm.is_paid else font_unpaid,
+                    fill_paid_pill if itm.is_paid else fill_unpaid_pill,
+                    None,
+                ),
+            ]
+            for col_idx, val, al, fnt, bg, num_fmt in cells_spec:
+                c = ws.cell(row=curr_r, column=col_idx, value=val)
+                c.alignment = al
+                c.font = fnt
+                c.fill = bg
+                c.border = border_cell
+                if num_fmt:
+                    c.number_format = num_fmt
+            curr_r += 1
+
+        # 4. Vendor Subtotal Footer
+        curr_breakdown = "  ·  ".join(
+            f"{c}: {float(amt):,.2f}" for c, amt in sorted(curr_sums.items())
+        )
+        ws.row_dimensions[curr_r].height = 21
+        ws.merge_cells(start_row=curr_r, start_column=1, end_row=curr_r, end_column=7)
+        ws.cell(row=curr_r, column=1, value=f"   Subtotal {v_name}   |   {curr_breakdown}")
+        _style_box(
+            ws, 1, curr_r, 7, curr_r,
+            fill=fill_sub,
+            font=font_sub,
+            alignment=align_left,
+            top=border_sub.top,
+            bottom=border_sub.bottom,
+            left=border_sub.left,
+            right=border_sub.right,
+        )
+        ws.merge_cells(start_row=curr_r, start_column=8, end_row=curr_r, end_column=9)
+        ws.cell(row=curr_r, column=8, value=f"{len(raw_items)} invoice(s)")
+        _style_box(
+            ws, 8, curr_r, 9, curr_r,
+            fill=fill_sub,
+            font=font_sub,
+            alignment=align_center,
+            top=border_sub.top,
+            bottom=border_sub.bottom,
+            left=border_sub.left,
+            right=border_sub.right,
+        )
+        curr_r += 1
+
+        # Breathing room between vendor cards
+        ws.row_dimensions[curr_r].height = 10
+        curr_r += 1
+
+    ws.freeze_panes = "A4"
+    ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+    return vendor_block_map, vendor_curr_map
+
+
 def _populate_vendor_payment_sheet(
     ws,
     summary: VendorPaymentSummaryResponse,
@@ -228,6 +547,15 @@ def _populate_vendor_payment_sheet(
     currency_filter: str | None = None,
     sort_by: str = "invoiceCount",
     sort_dir: str = "desc",
+    all_sheet_name: str | None = None,
+    paid_sheet_name: str | None = None,
+    unpaid_sheet_name: str | None = None,
+    all_vmap: dict[str, int] | None = None,
+    all_cmap: dict[tuple[str, str], int] | None = None,
+    paid_vmap: dict[str, int] | None = None,
+    paid_cmap: dict[tuple[str, str], int] | None = None,
+    unpaid_vmap: dict[str, int] | None = None,
+    unpaid_cmap: dict[tuple[str, str], int] | None = None,
 ) -> None:
     vendors, totals, is_filtered = filter_and_sort_vendor_payment(
         summary,
@@ -242,10 +570,9 @@ def _populate_vendor_payment_sheet(
     total_cols = 9
 
     ws.views.sheetView[0].showGridLines = True
-    for col_idx, width in _COLUMN_WIDTHS.items():
+    for col_idx, width in _LEDGER_COLUMN_WIDTHS.items():
         ws.column_dimensions[get_column_letter(col_idx)].width = width
 
-    # Borders & Alignments
     side_thin = Side(style="thin", color="E2E8F0")
     side_sub_rule = Side(style="thin", color="E9EEF5")
     side_group_sep = Side(style="thin", color="CBD5E1")
@@ -289,10 +616,11 @@ def _populate_vendor_payment_sheet(
     if search and search.strip():
         filter_bits.append(f"Search: '{search.strip()}'")
     filter_summary = f"   |   {' · '.join(filter_bits)}" if filter_bits else ""
+    drill_hint = "   |   Click any vendor, count, or amount to view invoice details" if all_sheet_name else ""
     subtitle = (
         f"Generated {generated_at}   |   Vendors: {len(vendors)}   |   "
         f"Total Inv: {totals.invoice_count}   |   Paid Inv: {totals.paid_invoice_count}   |   "
-        f"Unpaid Inv: {totals.unpaid_invoice_count}{filter_summary}"
+        f"Unpaid Inv: {totals.unpaid_invoice_count}{filter_summary}{drill_hint}"
     )
     ws.cell(row=2, column=1, value=subtitle)
     _style_box(
@@ -303,14 +631,12 @@ def _populate_vendor_payment_sheet(
         bottom=side_group_sep,
     )
 
-    # ── Row 3: Subtle Breathing Spacer ──
     ws.row_dimensions[3].height = 7
 
-    # ── Rows 4–5: Modern Colored Two-Tier Table Header (Mirrors .vendor-payment-table thead) ──
+    # ── Rows 4–5: Modern Colored Two-Tier Table Header ──
     ws.row_dimensions[4].height = 24
     ws.row_dimensions[5].height = 22
 
-    # Identity merged columns: Vendor (A4:A5), Invoices (B4:B5), Currency (C4:C5)
     fill_slate_hdr = PatternFill("solid", fgColor="1E293B")
     font_hdr_white = Font(name="Calibri", size=10, bold=True, color="FFFFFFFF")
     single_headers = [(1, "VENDOR", align_left), (2, "INVOICES", align_center), (3, "CURRENCY", align_center)]
@@ -328,7 +654,6 @@ def _populate_vendor_payment_sheet(
             right=side_group_sep if col_idx == 3 else Side(style="thin", color="334155"),
         )
 
-    # Group Headers Row 4: PAID (D4:E4), UNPAID (F4:G4), OVERALL (H4:I4)
     group_specs = [
         (4, 5, "●  PAID", "047857", side_hdr_paid, side_group_sep),
         (6, 7, "●  UNPAID", "B91C1C", side_hdr_unpaid, side_group_sep),
@@ -347,7 +672,6 @@ def _populate_vendor_payment_sheet(
             right=r_border,
         )
 
-    # Sub-Headers Row 5 (Soft Colored Tints + Accent Bottom Borders)
     sub_specs = [
         (4, "INV. COUNT", "ECFDF5", "065F46", align_center, side_hdr_paid, side_sub_rule),
         (5, "AMOUNT", "ECFDF5", "065F46", align_right, side_hdr_paid, side_group_sep),
@@ -392,7 +716,29 @@ def _populate_vendor_payment_sheet(
             return fill_pct_partial, font_pct_partial
         return fill_pct_none, font_pct_none
 
-    def _write_amount_cell(row_idx: int, col_idx: int, amount: Decimal, font: Font, bg: PatternFill, right_side: Side | None, bot_side: Side) -> None:
+    def _target_coord(
+        v_name: str,
+        currency_code: str | None,
+        cmap: dict[tuple[str, str], int] | None,
+        vmap: dict[str, int] | None,
+    ) -> str | None:
+        if currency_code and cmap and (v_name, currency_code) in cmap:
+            return f"A{cmap[(v_name, currency_code)]}"
+        if vmap and v_name in vmap:
+            return f"A{vmap[v_name]}"
+        return None
+
+    def _write_amount_cell(
+        row_idx: int,
+        col_idx: int,
+        amount: Decimal,
+        font: Font,
+        bg: PatternFill,
+        right_side: Side | None,
+        bot_side: Side,
+        link_sheet: str | None = None,
+        link_coord: str | None = None,
+    ) -> None:
         val = float(amount or 0)
         cell = ws.cell(row=row_idx, column=col_idx)
         cell.fill = bg
@@ -405,6 +751,8 @@ def _populate_vendor_payment_sheet(
             cell.font = font
             cell.alignment = align_right
             cell.number_format = "#,##0.00"
+            if link_sheet and link_coord:
+                _set_link(cell, link_sheet, link_coord, font=font)
         cell.border = Border(bottom=bot_side, right=right_side or Side(style=None))
 
     if not vendors:
@@ -422,6 +770,7 @@ def _populate_vendor_payment_sheet(
         curr_row += 1
     else:
         for v_idx, vendor in enumerate(vendors):
+            v_name = vendor.vendor_name
             currencies = [
                 ct for ct in vendor.currency_totals if (not curr or ct.currency == curr)
             ]
@@ -430,19 +779,22 @@ def _populate_vendor_payment_sheet(
             end_r = curr_row + span - 1
             group_bg = fill_alt if v_idx % 2 == 1 else fill_white
 
-            est_lines = max(1, math.ceil(len(vendor.vendor_name) / 34))
+            est_lines = max(1, math.ceil(len(v_name) / 34))
             per_row_height = max(22.0, (est_lines * 15.0 + 6.0) / span)
             for r in range(start_r, end_r + 1):
                 ws.row_dimensions[r].height = per_row_height
 
-            # Merged / Spanned Vendor Columns (Vendor, Invoices, Paid Inv. Count, Unpaid Inv. Count)
             if span > 1:
                 ws.merge_cells(start_row=start_r, start_column=1, end_row=end_r, end_column=1)
                 ws.merge_cells(start_row=start_r, start_column=2, end_row=end_r, end_column=2)
                 ws.merge_cells(start_row=start_r, start_column=4, end_row=end_r, end_column=4)
                 ws.merge_cells(start_row=start_r, start_column=6, end_row=end_r, end_column=6)
 
-            ws.cell(row=start_r, column=1, value=vendor.vendor_name)
+            all_coord = _target_coord(v_name, None, all_cmap, all_vmap)
+            paid_coord = _target_coord(v_name, None, paid_cmap, paid_vmap)
+            unpaid_coord = _target_coord(v_name, None, unpaid_cmap, unpaid_vmap)
+
+            c_vendor = ws.cell(row=start_r, column=1, value=v_name)
             _style_box(
                 ws, 1, start_r, 1, end_r,
                 fill=group_bg,
@@ -451,6 +803,8 @@ def _populate_vendor_payment_sheet(
                 bottom=side_vendor_bottom,
                 right=side_sub_rule,
             )
+            if all_sheet_name and all_coord:
+                _set_link(c_vendor, all_sheet_name, all_coord, font=font_vendor)
 
             c_inv = ws.cell(row=start_r, column=2, value=vendor.invoice_count)
             c_inv.number_format = "#,##0"
@@ -462,6 +816,8 @@ def _populate_vendor_payment_sheet(
                 bottom=side_vendor_bottom,
                 right=side_sub_rule,
             )
+            if vendor.invoice_count > 0 and all_sheet_name and all_coord:
+                _set_link(c_inv, all_sheet_name, all_coord, font=font_inv_total)
 
             c_paid_cnt = ws.cell(row=start_r, column=4, value=vendor.paid_invoice_count)
             c_paid_cnt.number_format = "#,##0"
@@ -473,6 +829,8 @@ def _populate_vendor_payment_sheet(
                 bottom=side_vendor_bottom,
                 right=side_sub_rule,
             )
+            if vendor.paid_invoice_count > 0 and paid_sheet_name and paid_coord:
+                _set_link(c_paid_cnt, paid_sheet_name, paid_coord, font=font_paid_badge)
 
             c_unpaid_cnt = ws.cell(row=start_r, column=6, value=vendor.unpaid_invoice_count)
             c_unpaid_cnt.number_format = "#,##0"
@@ -484,8 +842,9 @@ def _populate_vendor_payment_sheet(
                 bottom=side_vendor_bottom,
                 right=side_sub_rule,
             )
+            if vendor.unpaid_invoice_count > 0 and unpaid_sheet_name and unpaid_coord:
+                _set_link(c_unpaid_cnt, unpaid_sheet_name, unpaid_coord, font=font_unpaid_badge)
 
-            # Per-Currency Sub-Rows (Currency, Paid Amount, Unpaid Amount, Total Amount, % Paid)
             if not currencies:
                 r = start_r
                 bot = side_vendor_bottom
@@ -515,9 +874,22 @@ def _populate_vendor_payment_sheet(
                     c_curr.alignment = align_center
                     c_curr.border = Border(bottom=bot, right=side_group_sep)
 
-                    _write_amount_cell(r, 5, ct.paid_amount, font_paid_amt, group_bg, side_group_sep, bot)
-                    _write_amount_cell(r, 7, ct.unpaid_amount, font_unpaid_amt, group_bg, side_group_sep, bot)
-                    _write_amount_cell(r, 8, ct.total_amount, font_total_amt, group_bg, side_sub_rule, bot)
+                    p_coord = _target_coord(v_name, ct.currency, paid_cmap, paid_vmap)
+                    u_coord = _target_coord(v_name, ct.currency, unpaid_cmap, unpaid_vmap)
+                    a_coord = _target_coord(v_name, ct.currency, all_cmap, all_vmap)
+
+                    _write_amount_cell(
+                        r, 5, ct.paid_amount, font_paid_amt, group_bg, side_group_sep, bot,
+                        link_sheet=paid_sheet_name, link_coord=p_coord,
+                    )
+                    _write_amount_cell(
+                        r, 7, ct.unpaid_amount, font_unpaid_amt, group_bg, side_group_sep, bot,
+                        link_sheet=unpaid_sheet_name, link_coord=u_coord,
+                    )
+                    _write_amount_cell(
+                        r, 8, ct.total_amount, font_total_amt, group_bg, side_sub_rule, bot,
+                        link_sheet=all_sheet_name, link_coord=a_coord,
+                    )
 
                     pct_int = round(float(ct.paid_amount / ct.total_amount * 100)) if ct.total_amount else 0
                     pct_fill, pct_font = _pct_style(pct_int)
@@ -571,6 +943,8 @@ def _populate_vendor_payment_sheet(
             bottom=side_footer_bottom,
             right=side_sub_rule,
         )
+        if totals.invoice_count > 0 and all_sheet_name:
+            _set_link(f_inv, all_sheet_name, "A1", font=font_footer_title)
 
         f_paid_cnt = ws.cell(row=f_start, column=4, value=totals.paid_invoice_count)
         f_paid_cnt.number_format = "#,##0"
@@ -583,6 +957,8 @@ def _populate_vendor_payment_sheet(
             bottom=side_footer_bottom,
             right=side_sub_rule,
         )
+        if totals.paid_invoice_count > 0 and paid_sheet_name:
+            _set_link(f_paid_cnt, paid_sheet_name, "A1", font=font_paid_badge)
 
         f_unpaid_cnt = ws.cell(row=f_start, column=6, value=totals.unpaid_invoice_count)
         f_unpaid_cnt.number_format = "#,##0"
@@ -595,6 +971,8 @@ def _populate_vendor_payment_sheet(
             bottom=side_footer_bottom,
             right=side_sub_rule,
         )
+        if totals.unpaid_invoice_count > 0 and unpaid_sheet_name:
+            _set_link(f_unpaid_cnt, unpaid_sheet_name, "A1", font=font_unpaid_badge)
 
         for idx, ct in enumerate(totals.currency_totals):
             r = f_start + idx
@@ -608,10 +986,10 @@ def _populate_vendor_payment_sheet(
             c_curr.alignment = align_center
             c_curr.border = Border(top=top_b, bottom=bot_b, right=side_group_sep)
 
-            for col_idx, amt, amt_font, r_side in (
-                (5, ct.paid_amount, font_paid_amt, side_group_sep),
-                (7, ct.unpaid_amount, font_unpaid_amt, side_group_sep),
-                (8, ct.total_amount, font_total_amt, side_sub_rule),
+            for col_idx, amt, amt_font, r_side, l_sheet in (
+                (5, ct.paid_amount, font_paid_amt, side_group_sep, paid_sheet_name),
+                (7, ct.unpaid_amount, font_unpaid_amt, side_group_sep, unpaid_sheet_name),
+                (8, ct.total_amount, font_total_amt, side_sub_rule, all_sheet_name),
             ):
                 val = float(amt or 0)
                 c = ws.cell(row=r, column=col_idx)
@@ -624,6 +1002,8 @@ def _populate_vendor_payment_sheet(
                     c.value = val
                     c.font = amt_font
                     c.number_format = "#,##0.00"
+                    if l_sheet:
+                        _set_link(c, l_sheet, "A1", font=amt_font)
                 c.border = Border(top=top_b, bottom=bot_b, right=r_side)
 
             pct_int = round(float(ct.paid_amount / ct.total_amount * 100)) if ct.total_amount else 0
@@ -645,6 +1025,7 @@ def _populate_vendor_payment_sheet(
 
 def build_vendor_payment_workbook(
     summaries: list[VendorPaymentSummaryResponse],
+    invoices_by_fleet: dict[str, list[VendorPaymentInvoiceItem]] | None = None,
     *,
     search: str | None = None,
     status_filter: str = "all",
@@ -652,19 +1033,123 @@ def build_vendor_payment_workbook(
     sort_by: str = "invoiceCount",
     sort_dir: str = "desc",
 ) -> Workbook:
-    """Builds a styled .xlsx workbook containing one formatted sheet per requested fleet summary."""
+    """Builds a styled interactive .xlsx workbook for one or both fleets.
+
+    When `invoices_by_fleet` includes invoice items for a fleet, generates drill-down sheets
+    (`All Invoices`, `Paid`, `Unpaid`) grouped into Vendor cards and links every vendor name,
+    count, and amount cell on the Ledger sheet straight to the corresponding invoice block.
+    """
     workbook = Workbook()
+    multi_fleet = len(summaries) > 1
+    curr = currency_filter.strip().upper() if currency_filter and currency_filter.strip() else None
+
+    summary_sheets = []
+
+    # 1. Create Summary Ledger sheets first so they stay at the front of the workbook tabs
     for idx, summary in enumerate(summaries):
-        sheet_title = "AMNS Vessels" if summary.fleet == "amns" else "Other Vessels"
-        ws = workbook.active if idx == 0 else workbook.create_sheet(title=sheet_title)
-        ws.title = sheet_title
-        _populate_vendor_payment_sheet(
-            ws,
-            summary,
-            search=search,
-            status_filter=status_filter,
-            currency_filter=currency_filter,
-            sort_by=sort_by,
-            sort_dir=sort_dir,
-        )
+        ledger_title = "AMNS Vessels" if summary.fleet == "amns" else "Other Vessels"
+        ws_ledger = workbook.active if idx == 0 else workbook.create_sheet(title=ledger_title)
+        ws_ledger.title = ledger_title
+        summary_sheets.append((summary, ws_ledger, ledger_title))
+
+    # 2. If invoice items are supplied, create drill-down detail sheets and collect vendor row maps
+    if invoices_by_fleet is not None:
+        for summary, ws_ledger, ledger_title in summary_sheets:
+            fleet = summary.fleet
+            fleet_short = "AMNS" if fleet == "amns" else "Other"
+            fleet_label = "AMNS Vessels" if fleet == "amns" else "Other Vessels"
+            banner_base_hex = "0F4C81" if fleet == "amns" else "1E3A8A"
+
+            vendors_filtered, _totals, _is_filt = filter_and_sort_vendor_payment(
+                summary,
+                search=search,
+                status_filter=status_filter,
+                currency_filter=currency_filter,
+                sort_by=sort_by,
+                sort_dir=sort_dir,
+            )
+            allowed_vendors = {v.vendor_name for v in vendors_filtered}
+            fleet_invoices = [
+                itm
+                for itm in invoices_by_fleet.get(fleet, [])
+                if itm.vendor_name in allowed_vendors and (not curr or itm.currency == curr)
+            ]
+
+            all_by_vendor: dict[str, list[VendorPaymentInvoiceItem]] = defaultdict(list)
+            paid_by_vendor: dict[str, list[VendorPaymentInvoiceItem]] = defaultdict(list)
+            unpaid_by_vendor: dict[str, list[VendorPaymentInvoiceItem]] = defaultdict(list)
+            for itm in fleet_invoices:
+                all_by_vendor[itm.vendor_name].append(itm)
+                if itm.is_paid:
+                    paid_by_vendor[itm.vendor_name].append(itm)
+                else:
+                    unpaid_by_vendor[itm.vendor_name].append(itm)
+
+            all_sheet = f"{fleet_short} - All Invoices" if multi_fleet else "Vendor - All Invoices"
+            paid_sheet = f"{fleet_short} - Paid" if multi_fleet else "Vendor - Paid"
+            unpaid_sheet = f"{fleet_short} - Unpaid" if multi_fleet else "Vendor - Unpaid"
+
+            all_vmap, all_cmap = _build_invoice_detail_sheet(
+                workbook.create_sheet(title=all_sheet),
+                ledger_sheet_name=ledger_title,
+                fleet_label=fleet_label,
+                banner_title=f"ALL APPROVED INVOICES — {fleet_label.upper()}" + (f" ({curr})" if curr else ""),
+                banner_hex=banner_base_hex,
+                vendors_order=vendors_filtered,
+                invoices_by_vendor=all_by_vendor,
+                currency_filter=curr,
+            )
+            paid_vmap, paid_cmap = _build_invoice_detail_sheet(
+                workbook.create_sheet(title=paid_sheet),
+                ledger_sheet_name=ledger_title,
+                fleet_label=fleet_label,
+                banner_title=f"PAID INVOICES — {fleet_label.upper()}" + (f" ({curr})" if curr else ""),
+                banner_hex="047857",
+                vendors_order=vendors_filtered,
+                invoices_by_vendor=paid_by_vendor,
+                currency_filter=curr,
+            )
+            unpaid_vmap, unpaid_cmap = _build_invoice_detail_sheet(
+                workbook.create_sheet(title=unpaid_sheet),
+                ledger_sheet_name=ledger_title,
+                fleet_label=fleet_label,
+                banner_title=f"UNPAID INVOICES — {fleet_label.upper()}" + (f" ({curr})" if curr else ""),
+                banner_hex="B91C1C",
+                vendors_order=vendors_filtered,
+                invoices_by_vendor=unpaid_by_vendor,
+                currency_filter=curr,
+            )
+
+            _populate_vendor_payment_sheet(
+                ws_ledger,
+                summary,
+                search=search,
+                status_filter=status_filter,
+                currency_filter=currency_filter,
+                sort_by=sort_by,
+                sort_dir=sort_dir,
+                all_sheet_name=all_sheet,
+                paid_sheet_name=paid_sheet,
+                unpaid_sheet_name=unpaid_sheet,
+                all_vmap=all_vmap,
+                all_cmap=all_cmap,
+                paid_vmap=paid_vmap,
+                paid_cmap=paid_cmap,
+                unpaid_vmap=unpaid_vmap,
+                unpaid_cmap=unpaid_cmap,
+            )
+    else:
+        for summary, ws_ledger, _ledger_title in summary_sheets:
+            _populate_vendor_payment_sheet(
+                ws_ledger,
+                summary,
+                search=search,
+                status_filter=status_filter,
+                currency_filter=currency_filter,
+                sort_by=sort_by,
+                sort_dir=sort_dir,
+            )
+
+    if summary_sheets:
+        workbook.active = summary_sheets[0][1]
     return workbook
