@@ -2707,22 +2707,36 @@ def _normalize_currency(code: str | None) -> str:
 
 
 def _compute_vendor_payment_summary(db: Session, fleet: str, search: str | None) -> VendorPaymentSummaryResponse:
-    """Vendor-wise paid vs unpaid invoice totals for the Vendor Payment tab.
+    """Vendor-wise paid vs unpaid invoice totals for the Vendor Payment tab — Finally Approved
+    invoices only, on both sides, so the two fleet segments are apples-to-apples (an invoice still
+    awaiting approval isn't in anyone's pay cycle yet, so it shouldn't show as "unpaid").
 
-    'amns' reads approved_invoice_entries — the 4 AMNS-fleet vessels, where payment_status is
-    app-managed (see ApprovedInvoiceEntry's docstring) and every row belongs to this fleet by
-    construction, no vessel filter needed.
+    'amns' reads approved_invoice_entries — scraped from SmartPAL's own "Finally Approved" tab for
+    the 4 AMNS-fleet vessels (see ApprovedInvoiceEntry's docstring), so every row already qualifies
+    by construction; payment_status there is app-managed.
 
     'other' reads smartpal_invoice_entries.paid_status for every vessel OUTSIDE the AMNS set —
     confirmed by the user 2026-12-01 to be fully scraped fleet-wide (see SmartpalInvoiceEntry's
-    docstring). A row with no vessel_name is excluded (ownership unknown), as is any "Rejected"
-    invoice — a rejected invoice was never going to be paid, so counting it as "unpaid" would
-    overstate what's actually outstanding.
+    docstring) — but that table holds every approval status (Pending Approval, Approved, Disputed,
+    Rejected, Finally Approved, ...), so it's filtered down to status == "Finally Approved" here,
+    the same terminal state approved_invoice_entries is already scoped to (see _APPROVED_STATUSES's
+    comment above: "Finally Approved" is a terminal state, confirmed with the user 2026-11-26).
+
+    Crew-category invoices are excluded on both sides the same way the Invoice-stage pending-items
+    query above does: primarily by the invoice's own category_name, with the excluded_category_pos
+    lookup (po_nos) as a backup for rows scraped before category_name existed as a column.
 
     Amounts are kept per-currency throughout (same no-cross-currency-conversion stance as the rest
     of the app) and aggregated in Python rather than SQL, same convention as
     _resolve_vendor_email's "cheap at this table size" comment above.
     """
+    excluded_po_nos = {r[0] for r in db.query(ExcludedCategoryPo.po_no).all()}
+
+    def _is_crew_category(category_name: str | None, po_nos: str | None) -> bool:
+        if _normalize_category(category_name) in _EXCLUDED_CATEGORIES:
+            return True
+        return bool(po_nos) and any(p.strip() in excluded_po_nos for p in po_nos.split(","))
+
     # (vendor_name, currency) -> [paid_amount, unpaid_amount, paid_count, unpaid_count]
     buckets: dict[tuple[str, str], list] = defaultdict(lambda: [Decimal("0"), Decimal("0"), 0, 0])
 
@@ -2732,9 +2746,13 @@ def _compute_vendor_payment_summary(db: Session, fleet: str, search: str | None)
             ApprovedInvoiceEntry.currency_code,
             ApprovedInvoiceEntry.amount,
             ApprovedInvoiceEntry.payment_status,
+            ApprovedInvoiceEntry.category_name,
+            ApprovedInvoiceEntry.po_nos,
         ).all()
-        for vendor_name, currency_code, amount, payment_status in rows:
+        for vendor_name, currency_code, amount, payment_status, category_name, po_nos in rows:
             if not vendor_name or not vendor_name.strip():
+                continue
+            if _is_crew_category(category_name, po_nos):
                 continue
             key = (vendor_name.strip(), _normalize_currency(currency_code))
             bucket = buckets[key]
@@ -2752,14 +2770,18 @@ def _compute_vendor_payment_summary(db: Session, fleet: str, search: str | None)
             SmartpalInvoiceEntry.paid_status,
             SmartpalInvoiceEntry.vessel_name,
             SmartpalInvoiceEntry.status,
+            SmartpalInvoiceEntry.category_name,
+            SmartpalInvoiceEntry.po_nos,
         ).all()
-        for vendor_name, currency_code, amount, paid_status, vessel_name, inv_status in rows:
+        for vendor_name, currency_code, amount, paid_status, vessel_name, inv_status, category_name, po_nos in rows:
             if not vendor_name or not vendor_name.strip():
                 continue
             vessel_upper = (vessel_name or "").strip().upper()
             if not vessel_upper or vessel_upper in _AMNS_VESSEL_NAMES_UPPER:
                 continue
-            if (inv_status or "").strip().casefold() == "rejected":
+            if inv_status != "Finally Approved":
+                continue
+            if _is_crew_category(category_name, po_nos):
                 continue
             key = (vendor_name.strip(), _normalize_currency(currency_code))
             bucket = buckets[key]
