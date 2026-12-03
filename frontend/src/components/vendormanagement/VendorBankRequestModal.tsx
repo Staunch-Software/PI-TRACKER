@@ -26,6 +26,7 @@ function parseEmailList(raw: string): string[] {
 const FROM_OPTIONS = [
   { email: 'jayasri.v@ozellar.com', label: 'Jayasri Viswanathan (jayasri.v@ozellar.com)' },
   { email: 'gayathri.p@ozellar.com', label: 'Gayathri Sarvanan (gayathri.p@ozellar.com)' },
+  { email: 'radhakrishnan.p@ozellar.com', label: 'Radhakrishnan Perumal (radhakrishnan.p@ozellar.com)' },
 ];
 
 function escapeHtml(str: string): string {

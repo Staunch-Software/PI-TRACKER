@@ -72,6 +72,7 @@ _BANK_MANDATORY_FIELDS: list[tuple[str, str]] = [
 BANK_REQUEST_SENDERS: dict[str, str] = {
     "jayasri.v@ozellar.com": "Jayasri Viswanathan",
     "gayathri.p@ozellar.com": "Gayathri Sarvanan",
+    "radhakrishnan.p@ozellar.com": "Radhakrishnan Perumal",
 }
 
 # Added 2026-11-04 (confirmed with the user): both vendor-bank mail drafts should default-CC this
