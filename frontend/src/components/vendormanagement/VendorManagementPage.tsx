@@ -55,6 +55,7 @@ export function VendorManagementPage() {
   const [verificationReminderEntry, setVerificationReminderEntry] = useState<TrackedVendorEntry | null>(null);
   const [verificationCompleteEntry, setVerificationCompleteEntry] = useState<TrackedVendorEntry | null>(null);
   const [removeConfirmEntry, setRemoveConfirmEntry] = useState<TrackedVendorEntry | null>(null);
+  const [isExportingAll, setIsExportingAll] = useState(false);
 
   const queryClient = useQueryClient();
 
@@ -221,6 +222,35 @@ export function VendorManagementPage() {
     if (tracked) setAttachmentsEntry(tracked);
   }
 
+  async function handleExportExcel(tab: Exclude<VendorTab, 'activity'>) {
+    setError(null);
+    setIsExportingAll(true);
+    try {
+      const params = new URLSearchParams();
+      if (search.trim()) params.set('search', search.trim());
+      const qs = params.toString();
+      const endpointMap: Record<Exclude<VendorTab, 'activity'>, { url: string; fallback: string }> = {
+        dd: { url: '/vendor-management/dd/export', fallback: 'DD_Vendors_Details.xlsx' },
+        all: { url: '/vendor-management/all/export', fallback: 'All_Vendors_Details.xlsx' },
+        anms: { url: '/vendor-management/anms/export', fallback: 'ANMS_Vendors_Details.xlsx' },
+      };
+      const target = endpointMap[tab];
+      const { blob, filename } = await api.getBlob(`${target.url}${qs ? `?${qs}` : ''}`);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename ?? target.fallback;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to export vendors.');
+    } finally {
+      setIsExportingAll(false);
+    }
+  }
+
   // "Scrape All Vendor Details" (All Vendors tab only) — see detail_scraper.py's
   // run_bulk_detail_scrape. Polls while a run is in progress so the button/progress readout stays
   // live without the user doing anything, same polling style as the per-row pending state above.
@@ -311,37 +341,53 @@ export function VendorManagementPage() {
           />
         </div>
         <div className="tracker-toolbar-spacer" />
-        {canEdit && activeTab === 'dd' && (
-          <SearchableSelect
-            options={vendorPickerOptions}
-            value={pickerValue}
-            onChange={(v) => {
-              setPickerValue(v);
-              if (v) addMutation.mutate(v);
-            }}
-            placeholder="+ Add DD Vendor"
-          />
-        )}
-        {canEdit && activeTab === 'all' && (
-          bulkRunning && bulkRun ? (
-            <div className="vendor-bulk-scrape-progress" title={bulkRun.currentVendorCode ? `Currently: ${bulkRun.currentVendorCode}` : undefined}>
-              <div className="tracker-loading-spinner" style={{ width: 16, height: 16 }} />
-              <span>
-                Scraping vendor details… {bulkRun.completed} / {bulkRun.total}
-                {bulkRun.failed > 0 ? ` (${bulkRun.failed} failed)` : ''}
-              </span>
-            </div>
-          ) : (
-            <button
-              className="btn-tracker-action btn-tracker-secondary"
-              onClick={() => startBulkScrapeMutation.mutate()}
-              disabled={startBulkScrapeMutation.isPending}
-              title="Detail-scrapes every vendor that's never had its address/phone/bank details pulled from SmartPAL yet — can take a while for a large batch."
-            >
-              Scrape All Vendor Details
-            </button>
-          )
-        )}
+        <div className="vendor-toolbar-actions">
+          <button
+            type="button"
+            className="btn-tracker-action btn-tracker-primary"
+            onClick={() => handleExportExcel(activeTab)}
+            disabled={isExportingAll}
+            title="Download vendor details and document names to Excel"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            <span>{isExportingAll ? 'Exporting…' : 'Export to Excel'}</span>
+          </button>
+          {canEdit && activeTab === 'dd' && (
+            <SearchableSelect
+              options={vendorPickerOptions}
+              value={pickerValue}
+              onChange={(v) => {
+                setPickerValue(v);
+                if (v) addMutation.mutate(v);
+              }}
+              placeholder="+ Add DD Vendor"
+            />
+          )}
+          {canEdit && activeTab === 'all' && (
+            bulkRunning && bulkRun ? (
+              <div className="vendor-bulk-scrape-progress" title={bulkRun.currentVendorCode ? `Currently: ${bulkRun.currentVendorCode}` : undefined}>
+                <div className="tracker-loading-spinner" style={{ width: 16, height: 16 }} />
+                <span>
+                  Scraping vendor details… {bulkRun.completed} / {bulkRun.total}
+                  {bulkRun.failed > 0 ? ` (${bulkRun.failed} failed)` : ''}
+                </span>
+              </div>
+            ) : (
+              <button
+                className="btn-tracker-action btn-tracker-secondary"
+                onClick={() => startBulkScrapeMutation.mutate()}
+                disabled={startBulkScrapeMutation.isPending}
+                title="Detail-scrapes every vendor that's never had its address/phone/bank details pulled from SmartPAL yet — can take a while for a large batch."
+              >
+                Scrape All Vendor Details
+              </button>
+            )
+          )}
+        </div>
       </div>
 
       {entriesQuery.isLoading ? (

@@ -1,3 +1,4 @@
+import math
 import uuid
 from datetime import date, datetime
 from io import BytesIO
@@ -5,7 +6,8 @@ from io import BytesIO
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
 from openpyxl import Workbook
-from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_module_access, require_roles
@@ -277,6 +279,15 @@ def _attach_live_data(db: Session, entries: list[VendorTrackerEntry]) -> list[Ve
     return out
 
 
+def _dd_vendors_query(db: Session, search: str | None):
+    query = db.query(VendorTrackerEntry).filter(VendorTrackerEntry.is_dd_vendor.is_(True))
+    if search and search.strip():
+        escaped = search.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = f"%{escaped}%"
+        query = query.filter(VendorTrackerEntry.vendor_code.ilike(pattern, escape="\\"))
+    return query.order_by(VendorTrackerEntry.seq_no.asc())
+
+
 @router.get("", response_model=PaginatedResult[VendorTrackerEntryOut])
 def list_vendor_tracker_entries(
     db: Session = Depends(get_db),
@@ -284,16 +295,86 @@ def list_vendor_tracker_entries(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=1000),
 ) -> PaginatedResult[VendorTrackerEntryOut]:
-    query = db.query(VendorTrackerEntry).filter(VendorTrackerEntry.is_dd_vendor.is_(True))
-    if search and search.strip():
-        escaped = search.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        pattern = f"%{escaped}%"
-        query = query.filter(VendorTrackerEntry.vendor_code.ilike(pattern, escape="\\"))
-    query = query.order_by(VendorTrackerEntry.seq_no.asc())
+    query = _dd_vendors_query(db, search)
 
     total = query.count()
     rows = query.offset((page - 1) * page_size).limit(page_size).all()
     return PaginatedResult[VendorTrackerEntryOut](items=_attach_live_data(db, rows), total=total, page=page, page_size=page_size)
+
+
+@router.get("/dd/export")
+def export_dd_vendors(
+    db: Session = Depends(get_db),
+    search: str | None = Query(default=None),
+) -> StreamingResponse:
+    """Exports tracked DD Vendors matching the current search filter using the shared modern
+    two-tier Vendor Management Excel layout (with Full Documents listing file names only)."""
+    entries = _dd_vendors_query(db, search).all()
+    vendor_codes = {e.vendor_code for e in entries}
+    masters = {
+        m.vendor_code: m
+        for m in db.query(VendorMasterEntry).filter(VendorMasterEntry.vendor_code.in_(vendor_codes)).all()
+    } if vendor_codes else {}
+    pairs = [(e.vendor_code, masters.get(e.vendor_code), e) for e in entries]
+    return _build_vendor_tracker_export_response(
+        db,
+        pairs=pairs,
+        sheet_title="DD Vendors",
+        banner_title="DD VENDORS — MASTER DETAILS, BANK STATUS & DOCUMENTS",
+        filename="DD_Vendors_Details.xlsx",
+        search=search,
+    )
+
+
+def _all_vendors_query(db: Session, search: str | None):
+    query = db.query(VendorMasterEntry)
+    if search and search.strip():
+        escaped = search.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = f"%{escaped}%"
+        query = query.filter(
+            (VendorMasterEntry.vendor_code.ilike(pattern, escape="\\"))
+            | (VendorMasterEntry.vendor_name.ilike(pattern, escape="\\"))
+        )
+    return query.order_by(VendorMasterEntry.vendor_name.asc())
+
+
+def _attachment_names_map(
+    db: Session,
+    vendor_codes: set[str],
+    tracker_entries_by_code: dict[str, VendorTrackerEntry | None],
+) -> dict[str, list[str]]:
+    """Lightweight variant of _attachments_map returning file_name strings only (no SAS signing)."""
+    if not vendor_codes:
+        return {}
+    result: dict[str, list[str]] = {code: [] for code in vendor_codes}
+
+    master_rows = (
+        db.query(VendorMasterAttachment.vendor_code, VendorMasterAttachment.file_name)
+        .filter(VendorMasterAttachment.vendor_code.in_(vendor_codes))
+        .order_by(VendorMasterAttachment.downloaded_at.desc())
+        .all()
+    )
+    for code, file_name in master_rows:
+        if code in result and file_name:
+            result[code].append(file_name)
+
+    entry_id_to_code = {
+        entry.id: code
+        for code, entry in tracker_entries_by_code.items()
+        if entry and entry.id
+    }
+    if entry_id_to_code:
+        bank_rows = (
+            db.query(VendorBankAttachment.vendor_tracker_entry_id, VendorBankAttachment.file_name)
+            .filter(VendorBankAttachment.vendor_tracker_entry_id.in_(list(entry_id_to_code.keys())))
+            .order_by(VendorBankAttachment.uploaded_at.desc())
+            .all()
+        )
+        for entry_id, file_name in bank_rows:
+            code = entry_id_to_code.get(entry_id)
+            if code and code in result and file_name:
+                result[code].append(file_name)
+    return result
 
 
 @router.get("/all", response_model=PaginatedResult[VendorTrackerEntryOut])
@@ -308,15 +389,7 @@ def list_all_vendors(
     row action on the frontend calls ensure-tracking first to materialize one on demand (see
     VendorManagementTable.tsx). Driven by VendorMasterEntry, not VendorTrackerEntry, since the
     whole point of this tab is to show vendors that AREN'T tracked yet too."""
-    query = db.query(VendorMasterEntry)
-    if search and search.strip():
-        escaped = search.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        pattern = f"%{escaped}%"
-        query = query.filter(
-            (VendorMasterEntry.vendor_code.ilike(pattern, escape="\\"))
-            | (VendorMasterEntry.vendor_name.ilike(pattern, escape="\\"))
-        )
-    query = query.order_by(VendorMasterEntry.vendor_name.asc())
+    query = _all_vendors_query(db, search)
 
     total = query.count()
     masters = query.offset((page - 1) * page_size).limit(page_size).all()
@@ -337,15 +410,352 @@ def list_all_vendors(
     return PaginatedResult[VendorTrackerEntryOut](items=items, total=total, page=page, page_size=page_size)
 
 
-@router.get("/anms", response_model=PaginatedResult[VendorTrackerEntryOut])
-def list_anms_vendors(
+def _clean_inline(value: str | None) -> str:
+    if not value:
+        return ""
+    return " ".join(value.split())
+
+
+def _clean_address(value: str | None) -> str:
+    if not value:
+        return ""
+    parts = [" ".join(line.split()).rstrip(",").strip() for line in value.replace("\r\n", "\n").replace("\r", "\n").split("\n")]
+    return ", ".join(p for p in parts if p)
+
+
+def _estimate_lines(value: object, col_width: float) -> int:
+    if value is None:
+        return 1
+    text = str(value)
+    if not text:
+        return 1
+    chars_per_line = max(8, int(col_width - 3))
+    lines = 0
+    for paragraph in text.split("\n"):
+        lines += max(1, math.ceil(len(paragraph) / chars_per_line))
+    return lines
+
+
+def _build_vendor_tracker_export_response(
+    db: Session,
+    *,
+    pairs: list[tuple[str, VendorMasterEntry | None, VendorTrackerEntry | None]],
+    sheet_title: str,
+    banner_title: str,
+    filename: str,
+    search: str | None,
+) -> StreamingResponse:
+    """Shared modern colored Excel builder for DD Vendors, All Vendors, and ANMS Vendors tabs."""
+    vendor_codes = {code for code, _m, _e in pairs if code}
+    tracker_entries = {code: entry for code, _m, entry in pairs if entry is not None}
+    bank_reps = _bank_rep_map(db, vendor_codes)
+    doc_names_map = _attachment_names_map(db, vendor_codes, tracker_entries)
+    user_names = {
+        u.id: (u.full_name or u.email)
+        for u in db.query(User.id, User.full_name, User.email).all()
+    }
+
+    workbook = Workbook()
+    ws = workbook.active
+    ws.title = sheet_title
+    ws.views.sheetView[0].showGridLines = True
+
+    columns: list[tuple[str, float, Alignment, str, str]] = [
+        ("S.No", 8, Alignment(horizontal="center", vertical="center"), "F8FAFC", "334155"),
+        ("Vendor Code", 18, Alignment(horizontal="center", vertical="center"), "F8FAFC", "334155"),
+        ("Vendor Name", 40, Alignment(horizontal="left", vertical="center", wrap_text=True), "F8FAFC", "334155"),
+        ("Vendor Type", 15, Alignment(horizontal="center", vertical="center"), "F8FAFC", "334155"),
+        ("Email", 34, Alignment(horizontal="left", vertical="center", wrap_text=True), "EFF6FF", "1E3A8A"),
+        ("Mobile", 19, Alignment(horizontal="left", vertical="center"), "EFF6FF", "1E3A8A"),
+        ("Address", 46, Alignment(horizontal="left", vertical="center", wrap_text=True), "EFF6FF", "1E3A8A"),
+        ("City", 17, Alignment(horizontal="left", vertical="center", wrap_text=True), "EFF6FF", "1E3A8A"),
+        ("State", 17, Alignment(horizontal="left", vertical="center", wrap_text=True), "EFF6FF", "1E3A8A"),
+        ("Country", 17, Alignment(horizontal="left", vertical="center"), "EFF6FF", "1E3A8A"),
+        ("DD Vendor", 12, Alignment(horizontal="center", vertical="center"), "F0FDFA", "0F766E"),
+        ("Bank Details Status", 19, Alignment(horizontal="center", vertical="center"), "F0FDFA", "0F766E"),
+        ("Missing Bank Fields", 30, Alignment(horizontal="left", vertical="center", wrap_text=True), "F0FDFA", "0F766E"),
+        ("Beneficiary Name", 30, Alignment(horizontal="left", vertical="center", wrap_text=True), "F0FDFA", "0F766E"),
+        ("Bank Name", 28, Alignment(horizontal="left", vertical="center", wrap_text=True), "F0FDFA", "0F766E"),
+        ("Branch Name", 24, Alignment(horizontal="left", vertical="center", wrap_text=True), "F0FDFA", "0F766E"),
+        ("Account Number", 21, Alignment(horizontal="left", vertical="center"), "F0FDFA", "0F766E"),
+        ("IBAN", 23, Alignment(horizontal="left", vertical="center"), "F0FDFA", "0F766E"),
+        ("Swift Code", 16, Alignment(horizontal="center", vertical="center"), "F0FDFA", "0F766E"),
+        ("Verification Status", 18, Alignment(horizontal="center", vertical="center"), "ECFDF5", "047857"),
+        ("Verified By", 22, Alignment(horizontal="left", vertical="center"), "ECFDF5", "047857"),
+        ("Verified Date", 15, Alignment(horizontal="center", vertical="center"), "ECFDF5", "047857"),
+        ("Docs Count", 12, Alignment(horizontal="center", vertical="center"), "F5F3FF", "5B21B6"),
+        ("Full Documents", 56, Alignment(horizontal="left", vertical="center", wrap_text=True), "F5F3FF", "5B21B6"),
+    ]
+    total_cols = len(columns)
+
+    thin_side = Side(style="thin", color="E2E8F0")
+    group_sep_side = Side(style="thin", color="CBD5E1")
+    row_bottom_side = Side(style="thin", color="CBD5E1")
+
+    for col_idx, (_title, width, _al, _sub_bg, _sub_fg) in enumerate(columns, start=1):
+        ws.column_dimensions[get_column_letter(col_idx)].width = width
+
+    status_labels = {
+        BankDetailsStatus.MISSING.value: "Missing",
+        BankDetailsStatus.REQUESTED.value: "Requested",
+        BankDetailsStatus.RECEIVED.value: "Received",
+        BankDetailsStatus.UPDATED.value: "Updated",
+    }
+
+    prepared_rows = []
+    dd_count = 0
+    complete_count = 0
+    verified_count = 0
+    with_docs_count = 0
+
+    for idx, (code, master, entry) in enumerate(pairs, start=1):
+        bank_row, _bank_count = bank_reps.get(code, (None, 0))
+        pal_complete, pal_missing = _pal_bank_completeness(bank_row)
+
+        if pal_complete:
+            bank_status_label = "Complete"
+            complete_count += 1
+        else:
+            raw_status = entry.bank_details_status if entry else BankDetailsStatus.MISSING.value
+            bank_status_label = status_labels.get(raw_status, raw_status)
+
+        is_dd = bool(entry and entry.is_dd_vendor)
+        if is_dd:
+            dd_count += 1
+        verified = bool(entry and entry.bank_verification_completed)
+        if verified:
+            verified_count += 1
+
+        verified_by = (
+            _clean_inline(user_names.get(entry.bank_verification_completed_by, ""))
+            if entry and entry.bank_verification_completed_by
+            else ""
+        )
+        verified_at = (
+            entry.bank_verification_completed_at.date()
+            if entry and entry.bank_verification_completed_at
+            else None
+        )
+        doc_names = [_clean_inline(n) for n in doc_names_map.get(code, []) if _clean_inline(n)]
+        if doc_names:
+            with_docs_count += 1
+            full_docs_text = "\n".join(f"{i}. {name}" for i, name in enumerate(doc_names, start=1))
+        else:
+            full_docs_text = "—"
+
+        clean_code = _clean_inline(code)
+        prepared_rows.append((
+            idx,
+            bank_status_label,
+            verified,
+            len(doc_names),
+            [
+                idx,
+                clean_code,
+                _clean_inline(master.vendor_name if master else None) or clean_code,
+                _clean_inline(master.vendor_type if master else None),
+                _clean_inline(master.email if master else None),
+                _clean_inline(master.phone_1 if master else None),
+                _clean_address(master.address if master else None),
+                _clean_inline(master.city if master else None),
+                _clean_inline(master.state if master else None),
+                _clean_inline(master.country if master else None),
+                "Yes" if is_dd else "No",
+                bank_status_label,
+                "" if pal_complete else ", ".join(pal_missing),
+                _clean_inline(bank_row.beneficiary_name) if bank_row else "",
+                _clean_inline(bank_row.bank_name) if bank_row else "",
+                _clean_inline(bank_row.branch_name) if bank_row else "",
+                _clean_inline(bank_row.account_number) if bank_row else "",
+                _clean_inline(bank_row.iban) if bank_row else "",
+                _clean_inline(bank_row.swift_code) if bank_row else "",
+                "Verified" if verified else "Not Verified",
+                verified_by,
+                verified_at,
+                len(doc_names),
+                full_docs_text,
+            ],
+        ))
+
+    # Row 1: Modern Executive Title Banner
+    ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=total_cols)
+    ws.row_dimensions[1].height = 34
+    ws.cell(row=1, column=1, value=banner_title)
+    for c in range(1, total_cols + 1):
+        cell = ws.cell(row=1, column=c)
+        cell.fill = PatternFill("solid", fgColor="0F4C81")
+        cell.font = Font(name="Calibri", size=13.5, bold=True, color="FFFFFFFF")
+        cell.alignment = Alignment(horizontal="left", vertical="center", indent=1)
+
+    # Row 2: Telemetry Summary Strip
+    ws.merge_cells(start_row=2, start_column=1, end_row=2, end_column=total_cols)
+    ws.row_dimensions[2].height = 20
+    q_note = f"   |   Filter: '{search.strip()}'" if search and search.strip() else ""
+    subtitle = (
+        f"Generated {datetime.now().strftime('%d %b %Y %H:%M')}   |   Total Vendors: {len(pairs)}   |   "
+        f"DD Vendors: {dd_count}   |   Bank Complete: {complete_count}   |   Verified: {verified_count}   |   "
+        f"With Documents: {with_docs_count}{q_note}"
+    )
+    ws.cell(row=2, column=1, value=subtitle)
+    for c in range(1, total_cols + 1):
+        cell = ws.cell(row=2, column=c)
+        cell.fill = PatternFill("solid", fgColor="F1F5F9")
+        cell.font = Font(name="Calibri", size=9.5, italic=True, color="FF475569")
+        cell.alignment = Alignment(horizontal="left", vertical="center", indent=1)
+        cell.border = Border(bottom=group_sep_side)
+
+    ws.row_dimensions[3].height = 6
+
+    # Row 4: Colored Semantic Group Header Banners
+    ws.row_dimensions[4].height = 24
+    groups = [
+        (1, 4, "IDENTITY", "1E293B", "475569"),
+        (5, 10, "VENDOR DETAILS", "1E3A8A", "2563EB"),
+        (11, 19, "BANK DETAILS STATUS & ACCOUNT INFO", "0F766E", "14B8A6"),
+        (20, 22, "BANK VERIFICATION", "047857", "10B981"),
+        (23, 24, "FULL DOCUMENTS", "5B21B6", "7C3AED"),
+    ]
+    for g_start, g_end, g_label, g_bg, g_accent in groups:
+        ws.merge_cells(start_row=4, start_column=g_start, end_row=4, end_column=g_end)
+        ws.cell(row=4, column=g_start, value=g_label)
+        accent_side = Side(style="medium", color=g_accent)
+        for c in range(g_start, g_end + 1):
+            cell = ws.cell(row=4, column=c)
+            cell.fill = PatternFill("solid", fgColor=g_bg)
+            cell.font = Font(name="Calibri", size=10, bold=True, color="FFFFFFFF")
+            cell.alignment = Alignment(horizontal="center", vertical="center")
+            cell.border = Border(
+                top=accent_side,
+                bottom=accent_side,
+                right=Side(style="thin", color="FFFFFF") if c == g_end else Side(style=None),
+            )
+
+    # Row 5: Pastel Sub-Headers with Accent Bottom Border
+    ws.row_dimensions[5].height = 22
+    group_end_cols = {4, 10, 19, 22, 24}
+    sub_accents = {
+        **{c: "334155" for c in range(1, 5)},
+        **{c: "2563EB" for c in range(5, 11)},
+        **{c: "14B8A6" for c in range(11, 20)},
+        **{c: "10B981" for c in range(20, 23)},
+        **{c: "7C3AED" for c in range(23, 25)},
+    }
+    for col_idx, (col_title, _width, _al, sub_bg, sub_fg) in enumerate(columns, start=1):
+        c = ws.cell(row=5, column=col_idx, value=col_title)
+        c.fill = PatternFill("solid", fgColor=sub_bg)
+        c.font = Font(name="Calibri", size=9.5, bold=True, color=f"FF{sub_fg}")
+        c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        c.border = Border(
+            bottom=Side(style="medium", color=sub_accents[col_idx]),
+            left=thin_side,
+            right=group_sep_side if col_idx in group_end_cols else thin_side,
+        )
+
+    fill_white = PatternFill("solid", fgColor="FFFFFF")
+    fill_zebra = PatternFill("solid", fgColor="F8FAFC")
+    fill_ok = PatternFill("solid", fgColor="ECFDF5")
+    fill_warn = PatternFill("solid", fgColor="FEF2F2")
+    fill_info = PatternFill("solid", fgColor="EFF6FF")
+    fill_docs_pill = PatternFill("solid", fgColor="F5F3FF")
+
+    font_default = Font(name="Calibri", size=10, color="0F172A")
+    font_bold = Font(name="Calibri", size=10, bold=True, color="0F172A")
+    font_ok = Font(name="Calibri", size=10, bold=True, color="047857")
+    font_warn = Font(name="Calibri", size=10, bold=True, color="B91C1C")
+    font_info = Font(name="Calibri", size=10, bold=True, color="1D4ED8")
+    font_docs_cnt = Font(name="Calibri", size=10, bold=True, color="5B21B6")
+    font_muted = Font(name="Calibri", size=10, color="94A3B8")
+
+    # Data Rows (Row 6+)
+    for row_offset, (idx, bank_status_label, verified, doc_cnt, row_values) in enumerate(prepared_rows):
+        row_num = 6 + row_offset
+        row_bg = fill_white if idx % 2 != 0 else fill_zebra
+
+        max_lines = 1
+        for col_idx, val in enumerate(row_values, start=1):
+            if columns[col_idx - 1][2].wrap_text:
+                max_lines = max(max_lines, _estimate_lines(val, columns[col_idx - 1][1]))
+        ws.row_dimensions[row_num].height = min(405.0, max(24.0, max_lines * 14.5 + 8.0))
+
+        for col_idx, val in enumerate(row_values, start=1):
+            c = ws.cell(row=row_num, column=col_idx, value=val)
+            c.alignment = columns[col_idx - 1][2]
+            c.border = Border(
+                left=thin_side,
+                right=group_sep_side if col_idx in group_end_cols else thin_side,
+                top=thin_side,
+                bottom=row_bottom_side,
+            )
+            c.fill = row_bg
+            c.font = font_bold if col_idx in (2, 3) else font_default
+
+            if col_idx == 12:
+                if bank_status_label in ("Complete", "Updated"):
+                    c.fill = fill_ok
+                    c.font = font_ok
+                elif bank_status_label in ("Requested", "Received"):
+                    c.fill = fill_info
+                    c.font = font_info
+                else:
+                    c.fill = fill_warn
+                    c.font = font_warn
+            elif col_idx == 20:
+                c.fill = fill_ok if verified else fill_warn
+                c.font = font_ok if verified else font_warn
+            elif col_idx == 22 and isinstance(val, date):
+                c.number_format = "DD-MMM-YYYY"
+            elif col_idx == 23:
+                if doc_cnt > 0:
+                    c.fill = fill_docs_pill
+                    c.font = font_docs_cnt
+                else:
+                    c.font = font_muted
+            elif col_idx == 24 and doc_cnt == 0:
+                c.alignment = Alignment(horizontal="center", vertical="center")
+                c.font = font_muted
+
+    ws.freeze_panes = "A6"
+    ws.auto_filter.ref = f"A5:{get_column_letter(total_cols)}{max(5, len(pairs) + 5)}"
+    ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+
+    buffer = BytesIO()
+    workbook.save(buffer)
+    buffer.seek(0)
+    return StreamingResponse(
+        buffer,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename={filename}"},
+    )
+
+
+@router.get("/all/export")
+def export_all_vendors(
     db: Session = Depends(get_db),
     search: str | None = Query(default=None),
-    page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=50, ge=1, le=1000),
-) -> PaginatedResult[VendorTrackerEntryOut]:
-    """Every vendor in the SmartPAL master matching ANMS / AMNS in vendor_name or vendor_code,
-    LEFT-joined to its vendor_tracker_entries row if one exists — the "ANMS Vendor" tab."""
+) -> StreamingResponse:
+    """Exports every vendor matching the All Vendors search filter to Excel (with document file names only)."""
+    masters = _all_vendors_query(db, search).all()
+    vendor_codes = {m.vendor_code for m in masters}
+    tracker_entries = {
+        e.vendor_code: e
+        for e in db.query(VendorTrackerEntry).filter(VendorTrackerEntry.vendor_code.in_(vendor_codes)).all()
+    } if vendor_codes else {}
+    pairs = [(m.vendor_code, m, tracker_entries.get(m.vendor_code)) for m in masters]
+    return _build_vendor_tracker_export_response(
+        db,
+        pairs=pairs,
+        sheet_title="All Vendors",
+        banner_title="ALL VENDORS — MASTER DETAILS, BANK STATUS & DOCUMENTS",
+        filename="All_Vendors_Details.xlsx",
+        search=search,
+    )
+
+
+def _anms_vendors_query(db: Session, search: str | None):
     query = db.query(VendorMasterEntry).filter(
         (VendorMasterEntry.vendor_code.ilike("%ANMS%"))
         | (VendorMasterEntry.vendor_code.ilike("%AMNS%"))
@@ -359,7 +769,19 @@ def list_anms_vendors(
             (VendorMasterEntry.vendor_code.ilike(pattern, escape="\\"))
             | (VendorMasterEntry.vendor_name.ilike(pattern, escape="\\"))
         )
-    query = query.order_by(VendorMasterEntry.vendor_name.asc())
+    return query.order_by(VendorMasterEntry.vendor_name.asc())
+
+
+@router.get("/anms", response_model=PaginatedResult[VendorTrackerEntryOut])
+def list_anms_vendors(
+    db: Session = Depends(get_db),
+    search: str | None = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=1000),
+) -> PaginatedResult[VendorTrackerEntryOut]:
+    """Every vendor in the SmartPAL master matching ANMS / AMNS in vendor_name or vendor_code,
+    LEFT-joined to its vendor_tracker_entries row if one exists — the "ANMS Vendor" tab."""
+    query = _anms_vendors_query(db, search)
 
     total = query.count()
     masters = query.offset((page - 1) * page_size).limit(page_size).all()
@@ -378,6 +800,30 @@ def list_anms_vendors(
         atts = attachments_map.get(m.vendor_code, [])
         items.append(_to_out(tracker_entries.get(m.vendor_code), m, rep, count, db, attachments=atts))
     return PaginatedResult[VendorTrackerEntryOut](items=items, total=total, page=page, page_size=page_size)
+
+
+@router.get("/anms/export")
+def export_anms_vendors(
+    db: Session = Depends(get_db),
+    search: str | None = Query(default=None),
+) -> StreamingResponse:
+    """Exports AMNS/ANMS fleet vendors matching the current search filter using the shared
+    modern two-tier Vendor Management Excel layout (with Full Documents listing file names only)."""
+    masters = _anms_vendors_query(db, search).all()
+    vendor_codes = {m.vendor_code for m in masters}
+    tracker_entries = {
+        e.vendor_code: e
+        for e in db.query(VendorTrackerEntry).filter(VendorTrackerEntry.vendor_code.in_(vendor_codes)).all()
+    } if vendor_codes else {}
+    pairs = [(m.vendor_code, m, tracker_entries.get(m.vendor_code)) for m in masters]
+    return _build_vendor_tracker_export_response(
+        db,
+        pairs=pairs,
+        sheet_title="ANMS Vendors",
+        banner_title="ANMS VENDORS — MASTER DETAILS, BANK STATUS & DOCUMENTS",
+        filename="ANMS_Vendors_Details.xlsx",
+        search=search,
+    )
 
 
 def _normalize_vendor_name(name: str | None) -> str:
@@ -521,39 +967,212 @@ def export_vendor_activity(
     sort_by: str = Query(default="total_pos", pattern="^(vendor_name|total_pos|latest_po_date)$"),
     sort_dir: str = Query(default="desc", pattern="^(asc|desc)$"),
 ) -> StreamingResponse:
-    """Exports every vendor matching the current Active/Inactive Vendors filters/sort (no
-    pagination) as an .xlsx workbook — same filter params the list endpoint takes, so "export"
-    always means "export exactly what's on screen right now", same convention as DD/PD Tracker's
-    own exports. Vessel-wise breakdown is flattened to one "Vessel (count), Vessel (count), …"
-    column since a spreadsheet cell can't hold the nested per-vendor table the UI shows."""
+    """Exports every vendor matching the current Active/Inactive Vendors filters/sort using the
+    modern two-tier colored Excel layout and clean numbered Vessel-wise Breakup."""
     items = _compute_vendor_activity(db, search, status_filter, sort_by, sort_dir)
 
     workbook = Workbook()
-    sheet = workbook.active
-    sheet.title = "Active-Inactive Vendors"
+    ws = workbook.active
+    ws.title = "Active-Inactive Vendors"
+    ws.views.sheetView[0].showGridLines = True
 
-    header_fill = PatternFill("solid", fgColor="0F4C81")
-    header_font = Font(bold=True, color="FFFFFF", name="Calibri", size=11)
-    headers = [
-        "Vendor Code", "Vendor Name", "Vendor Type", "Email", "Contact", "City", "Country", "Currency",
-        "Status", "Total POs", "Latest PO No", "Latest PO Date", "Vessel-wise Breakup",
+    columns: list[tuple[str, float, Alignment, str, str]] = [
+        ("S.No", 8, Alignment(horizontal="center", vertical="center"), "F8FAFC", "334155"),
+        ("Vendor Code", 18, Alignment(horizontal="center", vertical="center"), "F8FAFC", "334155"),
+        ("Vendor Name", 40, Alignment(horizontal="left", vertical="center", wrap_text=True), "F8FAFC", "334155"),
+        ("Vendor Type", 15, Alignment(horizontal="center", vertical="center"), "F8FAFC", "334155"),
+        ("Email", 34, Alignment(horizontal="left", vertical="center", wrap_text=True), "EFF6FF", "1E3A8A"),
+        ("Contact", 19, Alignment(horizontal="left", vertical="center"), "EFF6FF", "1E3A8A"),
+        ("City", 17, Alignment(horizontal="left", vertical="center", wrap_text=True), "EFF6FF", "1E3A8A"),
+        ("Country", 17, Alignment(horizontal="left", vertical="center"), "EFF6FF", "1E3A8A"),
+        ("Currency", 12, Alignment(horizontal="center", vertical="center"), "EFF6FF", "1E3A8A"),
+        ("Status", 14, Alignment(horizontal="center", vertical="center"), "ECFDF5", "047857"),
+        ("Total POs", 13, Alignment(horizontal="center", vertical="center"), "ECFDF5", "047857"),
+        ("Latest PO No", 22, Alignment(horizontal="center", vertical="center"), "ECFDF5", "047857"),
+        ("Latest PO Date", 16, Alignment(horizontal="center", vertical="center"), "ECFDF5", "047857"),
+        ("Vessels", 11, Alignment(horizontal="center", vertical="center"), "F5F3FF", "5B21B6"),
+        ("Vessel-wise Breakup", 46, Alignment(horizontal="left", vertical="center", wrap_text=True), "F5F3FF", "5B21B6"),
     ]
-    sheet.append(headers)
-    for col_idx in range(1, len(headers) + 1):
-        cell = sheet.cell(row=1, column=col_idx)
-        cell.fill = header_fill
-        cell.font = header_font
-        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    total_cols = len(columns)
 
-    for item in items:
-        vessel_breakup = ", ".join(f"{vb.vessel_name} ({vb.po_count})" for vb in item.vessel_breakdown)
-        latest_po_date = item.latest_po_date.replace(tzinfo=None) if isinstance(item.latest_po_date, datetime) else item.latest_po_date
-        sheet.append([
-            item.vendor_code, item.vendor_name, item.vendor_type, item.email, item.contact_number,
-            item.city, item.country, item.currency,
-            "Active" if item.is_active else "Inactive", item.total_pos, item.latest_po_no, latest_po_date,
+    thin_side = Side(style="thin", color="E2E8F0")
+    group_sep_side = Side(style="thin", color="CBD5E1")
+    row_bottom_side = Side(style="thin", color="CBD5E1")
+
+    for col_idx, (_title, width, _al, _sub_bg, _sub_fg) in enumerate(columns, start=1):
+        ws.column_dimensions[get_column_letter(col_idx)].width = width
+
+    active_count = sum(1 for i in items if i.is_active)
+    inactive_count = len(items) - active_count
+    total_po_sum = sum(i.total_pos for i in items)
+
+    # Row 1: Title Banner
+    ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=total_cols)
+    ws.row_dimensions[1].height = 34
+    ws.cell(row=1, column=1, value="ACTIVE / INACTIVE VENDORS — PO ACTIVITY & VESSEL BREAKUP")
+    for c in range(1, total_cols + 1):
+        cell = ws.cell(row=1, column=c)
+        cell.fill = PatternFill("solid", fgColor="0F4C81")
+        cell.font = Font(name="Calibri", size=13.5, bold=True, color="FFFFFFFF")
+        cell.alignment = Alignment(horizontal="left", vertical="center", indent=1)
+
+    # Row 2: Telemetry Strip
+    ws.merge_cells(start_row=2, start_column=1, end_row=2, end_column=total_cols)
+    ws.row_dimensions[2].height = 20
+    filter_parts = []
+    if status_filter:
+        filter_parts.append(f"Status: {status_filter.title()}")
+    if search and search.strip():
+        filter_parts.append(f"Search: '{search.strip()}'")
+    f_note = f"   |   {' · '.join(filter_parts)}" if filter_parts else ""
+    subtitle = (
+        f"Generated {datetime.now().strftime('%d %b %Y %H:%M')}   |   Total Vendors: {len(items)}   |   "
+        f"Active: {active_count}   |   Inactive: {inactive_count}   |   Total POs: {total_po_sum}{f_note}"
+    )
+    ws.cell(row=2, column=1, value=subtitle)
+    for c in range(1, total_cols + 1):
+        cell = ws.cell(row=2, column=c)
+        cell.fill = PatternFill("solid", fgColor="F1F5F9")
+        cell.font = Font(name="Calibri", size=9.5, italic=True, color="FF475569")
+        cell.alignment = Alignment(horizontal="left", vertical="center", indent=1)
+        cell.border = Border(bottom=group_sep_side)
+
+    ws.row_dimensions[3].height = 6
+
+    # Row 4: Colored Group Headers
+    ws.row_dimensions[4].height = 24
+    groups = [
+        (1, 4, "IDENTITY", "1E293B", "475569"),
+        (5, 9, "CONTACT & LOCATION", "1E3A8A", "2563EB"),
+        (10, 13, "PO ACTIVITY SUMMARY", "047857", "10B981"),
+        (14, 15, "VESSEL-WISE BREAKUP", "5B21B6", "7C3AED"),
+    ]
+    for g_start, g_end, g_label, g_bg, g_accent in groups:
+        ws.merge_cells(start_row=4, start_column=g_start, end_row=4, end_column=g_end)
+        ws.cell(row=4, column=g_start, value=g_label)
+        accent_side = Side(style="medium", color=g_accent)
+        for c in range(g_start, g_end + 1):
+            cell = ws.cell(row=4, column=c)
+            cell.fill = PatternFill("solid", fgColor=g_bg)
+            cell.font = Font(name="Calibri", size=10, bold=True, color="FFFFFFFF")
+            cell.alignment = Alignment(horizontal="center", vertical="center")
+            cell.border = Border(
+                top=accent_side,
+                bottom=accent_side,
+                right=Side(style="thin", color="FFFFFF") if c == g_end else Side(style=None),
+            )
+
+    # Row 5: Pastel Sub-Headers
+    ws.row_dimensions[5].height = 22
+    group_end_cols = {4, 9, 13, 15}
+    sub_accents = {
+        **{c: "334155" for c in range(1, 5)},
+        **{c: "2563EB" for c in range(5, 10)},
+        **{c: "10B981" for c in range(10, 14)},
+        **{c: "7C3AED" for c in range(14, 16)},
+    }
+    for col_idx, (col_title, _width, _al, sub_bg, sub_fg) in enumerate(columns, start=1):
+        c = ws.cell(row=5, column=col_idx, value=col_title)
+        c.fill = PatternFill("solid", fgColor=sub_bg)
+        c.font = Font(name="Calibri", size=9.5, bold=True, color=f"FF{sub_fg}")
+        c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        c.border = Border(
+            bottom=Side(style="medium", color=sub_accents[col_idx]),
+            left=thin_side,
+            right=group_sep_side if col_idx in group_end_cols else thin_side,
+        )
+
+    fill_white = PatternFill("solid", fgColor="FFFFFF")
+    fill_zebra = PatternFill("solid", fgColor="F8FAFC")
+    fill_active = PatternFill("solid", fgColor="ECFDF5")
+    fill_inactive = PatternFill("solid", fgColor="F1F5F9")
+    fill_vessel_pill = PatternFill("solid", fgColor="F5F3FF")
+
+    font_default = Font(name="Calibri", size=10, color="0F172A")
+    font_bold = Font(name="Calibri", size=10, bold=True, color="0F172A")
+    font_active = Font(name="Calibri", size=10, bold=True, color="047857")
+    font_inactive = Font(name="Calibri", size=10, bold=True, color="64748B")
+    font_po = Font(name="Calibri", size=10, bold=True, color="1D4ED8")
+    font_vessel_cnt = Font(name="Calibri", size=10, bold=True, color="5B21B6")
+    font_muted = Font(name="Calibri", size=10, color="94A3B8")
+
+    for idx, item in enumerate(items, start=1):
+        row_num = 5 + idx
+        row_bg = fill_white if idx % 2 != 0 else fill_zebra
+        latest_po_date = (
+            item.latest_po_date.replace(tzinfo=None)
+            if isinstance(item.latest_po_date, datetime)
+            else item.latest_po_date
+        )
+        if item.vessel_breakdown:
+            vessel_breakup = "\n".join(
+                f"{vi}. {_clean_inline(vb.vessel_name)} ({vb.po_count})"
+                for vi, vb in enumerate(item.vessel_breakdown, start=1)
+            )
+        else:
+            vessel_breakup = "—"
+
+        row_values = [
+            idx,
+            _clean_inline(item.vendor_code),
+            _clean_inline(item.vendor_name) or _clean_inline(item.vendor_code),
+            _clean_inline(item.vendor_type),
+            _clean_inline(item.email),
+            _clean_inline(item.contact_number),
+            _clean_inline(item.city),
+            _clean_inline(item.country),
+            _clean_inline(item.currency),
+            "Active" if item.is_active else "Inactive",
+            item.total_pos,
+            _clean_inline(item.latest_po_no),
+            latest_po_date,
+            len(item.vessel_breakdown),
             vessel_breakup,
-        ])
+        ]
+
+        max_lines = 1
+        for col_idx, val in enumerate(row_values, start=1):
+            if columns[col_idx - 1][2].wrap_text:
+                max_lines = max(max_lines, _estimate_lines(val, columns[col_idx - 1][1]))
+        ws.row_dimensions[row_num].height = min(405.0, max(24.0, max_lines * 14.5 + 8.0))
+
+        for col_idx, val in enumerate(row_values, start=1):
+            c = ws.cell(row=row_num, column=col_idx, value=val)
+            c.alignment = columns[col_idx - 1][2]
+            c.border = Border(
+                left=thin_side,
+                right=group_sep_side if col_idx in group_end_cols else thin_side,
+                top=thin_side,
+                bottom=row_bottom_side,
+            )
+            c.fill = row_bg
+            c.font = font_bold if col_idx in (2, 3) else font_default
+
+            if col_idx == 10:
+                c.fill = fill_active if item.is_active else fill_inactive
+                c.font = font_active if item.is_active else font_inactive
+            elif col_idx == 11:
+                c.font = font_po if item.total_pos > 0 else font_muted
+                c.number_format = "#,##0"
+            elif col_idx == 13 and isinstance(val, (date, datetime)):
+                c.number_format = "DD-MMM-YYYY"
+            elif col_idx == 14:
+                if item.vessel_breakdown:
+                    c.fill = fill_vessel_pill
+                    c.font = font_vessel_cnt
+                else:
+                    c.font = font_muted
+            elif col_idx == 15 and not item.vessel_breakdown:
+                c.alignment = Alignment(horizontal="center", vertical="center")
+                c.font = font_muted
+
+    ws.freeze_panes = "A6"
+    ws.auto_filter.ref = f"A5:{get_column_letter(total_cols)}{max(5, len(items) + 5)}"
+    ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
 
     buffer = BytesIO()
     workbook.save(buffer)
