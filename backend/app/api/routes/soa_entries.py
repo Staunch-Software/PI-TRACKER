@@ -739,7 +739,7 @@ def export_vendor_line_items(
 def preview_vendor_mail(
     canonical_domain: str,
     db: Session = Depends(get_db),
-    _: User = Depends(require_module_access("soa")),
+    current_user: User = Depends(require_module_access("soa")),
 ) -> dict:
     rows = _fetch_vendor_current_line_items(db, canonical_domain)
     vendor_label = _vendor_label(rows)
@@ -748,7 +748,11 @@ def preview_vendor_mail(
         "vendor_label": vendor_label,
         "subject": f"SOA Line Items — {vendor_label}",
         "body": _default_vendor_mail_body(vendor_label),
-        "from_mailbox": "data@ozellar.com",
+        # Sends "as" the logged-in user (confirmed with the user 2026-12-03), not a shared
+        # service mailbox — same pattern vendor_management.py's bank-request-reply send already
+        # uses (current_user.email), relying on Mail.Send being an application permission that
+        # lets this app send as any real mailbox in the tenant (see pi_reminder_mailer.py).
+        "from_mailbox": current_user.email,
         "default_to_emails": [],
         "default_cc_emails": [],
         "attachment_filename": _vendor_attachment_filename(vendor_label),
@@ -762,7 +766,7 @@ def send_vendor_mail(
     canonical_domain: str,
     payload: SoaVendorMailSendRequest,
     db: Session = Depends(get_db),
-    _: User = Depends(require_roles(UserRole.ADMIN, UserRole.EDITOR)),
+    current_user: User = Depends(require_roles(UserRole.ADMIN, UserRole.EDITOR)),
     __: User = Depends(require_module_access("soa")),
 ) -> dict:
     rows = _fetch_vendor_current_line_items(db, canonical_domain)
@@ -783,7 +787,8 @@ def send_vendor_mail(
     buf.seek(0)
     attachment_filename = _vendor_attachment_filename(vendor_label)
     subject = payload.subject.strip() or f"SOA Line Items — {vendor_label}"
-    from_mailbox = "data@ozellar.com"
+    # Sends "as" the logged-in user, not a shared service mailbox — see mail-preview above.
+    from_mailbox = current_user.email
 
     try:
         send_mail(
