@@ -321,15 +321,69 @@ def _section_currency(row: list[str], column_map: dict[int, str]) -> str | None:
     return candidate
 
 
-def extract_line_items(tables: list[Table], known_vessel_names: list[str]) -> list[ExtractedLineItem]:
+def _delta_positional_row(row: list[str], vessel_lookup: dict[str, str]) -> ExtractedLineItem | None:
+    """Delta Ship Management's (deltaship.co.jp) "OZELLAR UPDATED SOA" export — confirmed live
+    2026-12-07 — has NO header row anywhere in the extracted table at all (every row is data from
+    row 0), so _detect_header can never recognize it however the keyword lists are extended. Fixed
+    column layout instead: col0 customer name (always "OZELLAR GLOBAL PTE. LTD.", unused), col1
+    serial no (unused), col2 PO number (unused — ExtractedLineItem has no po_number field), col3
+    invoice number, col4 date, col5 vessel name, col6 amount in INR (blank when col7 is used
+    instead), col7 a foreign-currency amount (blank when col6 is used), col8 currency code
+    (present only alongside col7 — confirmed INR has no currency cell of its own)."""
+    if len(row) < 9:
+        return None
+    invoice_number = (row[3] or "").strip()
+    if not invoice_number or _TOTALS_ROW_RE.match(invoice_number):
+        return None
+
+    inr_amount = _parse_amount(row[6])
+    fx_amount = _parse_amount(row[7])
+    amount = inr_amount if inr_amount is not None else fx_amount
+
+    currency = (row[8] or "").strip().upper() or None
+    if currency not in _KNOWN_CURRENCY_CODES:
+        currency = None
+    if not currency and inr_amount is not None:
+        currency = "INR"
+
+    vessel_cell = (row[5] or "").strip()
+    return ExtractedLineItem(
+        invoice_number=invoice_number,
+        invoice_date=_parse_date(row[4]),
+        amount=amount,
+        remaining_amount=amount,
+        currency=currency,
+        vessel_name=_find_vessel(vessel_cell, vessel_lookup) if vessel_cell else None,
+    )
+
+
+# Vendor-specific fallback for a table whose extraction carries no header row to keyword-match
+# against at all (see _delta_positional_row) — keyed by SoaDocument.canonical_domain, since that's
+# already resolved to the real vendor identity even through an internal forward (see
+# document_text.extract_original_external_sender), unlike the raw sender address/domain.
+_POSITIONAL_ROW_PARSERS = {
+    "deltaship.co.jp": _delta_positional_row,
+}
+
+
+def extract_line_items(
+    tables: list[Table], known_vessel_names: list[str], canonical_domain: str | None = None
+) -> list[ExtractedLineItem]:
     # Normalized name -> canonical DB spelling, so a match is always reported in the fleet's own
     # casing regardless of how a vendor's source text happened to write it.
     vessel_lookup = {normalize_vessel_name(n): n for n in known_vessel_names}
     items: list[ExtractedLineItem] = []
+    positional_parser = _POSITIONAL_ROW_PARSERS.get(canonical_domain or "")
 
     for table in tables:
         detected = _detect_header(table.rows)
         if not detected:
+            if positional_parser:
+                for row in table.rows:
+                    item = positional_parser(row, vessel_lookup)
+                    if item:
+                        items.append(item)
+                log.debug("Parsed %d line item(s) from %s via positional fallback", len(items), table.source)
             continue
         header_idx, column_map = detected
         context_vessel = _find_vessel(table.context_text, vessel_lookup)

@@ -382,7 +382,7 @@ async def manual_upload_soa(
         normalize_vessel_name(name): str(vessel_id)
         for vessel_id, name in db.execute(select(Vessel.id, Vessel.name)).all()
     }
-    items = extract_line_items(tables, list(vessel_cache.keys()))
+    items = extract_line_items(tables, list(vessel_cache.keys()), canonical_domain=canonical_domain.strip().lower())
     unparsed = not items
     if unparsed:
         # Same "don't silently drop it" fallback as ingest_soa_mailbox — surfaces in the "Needs

@@ -98,7 +98,7 @@ def reprocess_document(db: Session, doc: SoaDocument, vessel_cache: dict[str, st
     unparseable."""
     tables = [Table(rows=t["rows"], context_text=t.get("context_text", ""), source=t.get("source", ""))
               for t in doc.raw_tables_json]
-    items = extract_line_items(tables, list(vessel_cache.keys()))
+    items = extract_line_items(tables, list(vessel_cache.keys()), canonical_domain=doc.canonical_domain)
 
     if not items:
         return False

@@ -229,7 +229,7 @@ def ingest_soa_mailbox(
 
         try:
             tables = extract_all_tables(message.body_html, message.attachments)
-            items = extract_line_items(tables, list(vessel_cache.keys()))
+            items = extract_line_items(tables, list(vessel_cache.keys()), canonical_domain=canonical_domain)
         except Exception:
             log.exception("Extraction failed for message %s from %s — skipping", message.id, message.sender_email)
             continue
