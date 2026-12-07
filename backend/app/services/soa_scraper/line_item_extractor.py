@@ -37,9 +37,13 @@ _HEADER_KEYWORDS: dict[str, list[str]] = {
     # number — never "your ref" (that's the customer's own reference, e.g. our PO number; adding
     # it here would risk stealing the invoice_number slot from a real "Invoice No" column that
     # happens to sit to its right, see _detect_header's left-to-right column_map comment).
+    # "invoice #" (Station Satcom's export — confirmed live 2026-12-07) and "invoice / payment"
+    # (the Liberian International Ship & Corporate Registry's periodic tonnage-fee statement —
+    # confirmed live 2026-12-07, header literally "Invoice / Payment #") are both real but
+    # differently-worded invoice-reference columns neither "invoice no" nor "reference" catches.
     "invoice_number": ["transaction#", "transaction no", "txn#", "txn no", "invoice no", "invoice number",
-                        "inv no", "inv.no", "inv#", "reference no", "reference", "ref no", "voucher no",
-                        "voucher", "bill no", "document no", "our ref"],
+                        "inv no", "inv.no", "inv#", "invoice #", "invoice / payment", "reference no", "reference",
+                        "ref no", "voucher no", "voucher", "bill no", "document no", "our ref"],
     "invoice_date": ["invoice date", "inv date", "bill date", "document date", "date"],
     # "total" (the same ledger export's "Total (FCY)" column — confirmed live) covers a vendor
     # that labels the original amount with no "amount"/"invoice amount" wording at all. "ammount"
@@ -77,6 +81,10 @@ _EXACT_HEADER_KEYWORDS: dict[str, list[str]] = {
     # "Cur" — one letter short of the existing substring keyword "curr", so it needs its own
     # exact entry rather than widening "curr" to a substring risking false positives elsewhere.
     "currency": ["cur"],
+    # Samsara/Merchant Shipping's crew-manning invoice summary (confirmed live 2026-12-07) labels
+    # its amount column the bare acronym "FDA" — exact-match only (not a substring keyword) since
+    # it's a 3-letter acronym with real risk of appearing inside an unrelated header elsewhere.
+    "amount": ["fda"],
 }
 
 # Checked in this order — a header cell matching an earlier field "wins" so e.g. "invoice date"
