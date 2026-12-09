@@ -41,9 +41,16 @@ _HEADER_KEYWORDS: dict[str, list[str]] = {
     # (the Liberian International Ship & Corporate Registry's periodic tonnage-fee statement —
     # confirmed live 2026-12-07, header literally "Invoice / Payment #") are both real but
     # differently-worded invoice-reference columns neither "invoice no" nor "reference" catches.
+    # "bill #" (Hotel The Excellency's guest-bill reconciliation for AMNS crew stays — confirmed
+    # live 2026-12-08 — its per-stay "Bill #" is the natural invoice-equivalent key) is distinct
+    # from the existing "bill no" entry (that needs the word "no", this vendor uses "#"). "inv.
+    # number" (LIBJENG's export — confirmed live 2026-12-09, header literally "Inv.Number" with no
+    # space after the period and the full word "Number", not abbreviated to "no") is distinct from
+    # the existing "inv.no"/"invoice number" entries — neither matches this exact spelling.
     "invoice_number": ["transaction#", "transaction no", "txn#", "txn no", "invoice no", "invoice number",
-                        "inv no", "inv.no", "inv#", "invoice #", "invoice / payment", "reference no", "reference",
-                        "ref no", "voucher no", "voucher", "bill no", "document no", "our ref"],
+                        "inv no", "inv.no", "inv.number", "inv#", "invoice #", "invoice / payment",
+                        "reference no", "reference", "ref no", "voucher no", "voucher", "bill no", "bill #",
+                        "document no", "our ref"],
     "invoice_date": ["invoice date", "inv date", "bill date", "document date", "date"],
     # "total" (the same ledger export's "Total (FCY)" column — confirmed live) covers a vendor
     # that labels the original amount with no "amount"/"invoice amount" wording at all. "ammount"
@@ -191,6 +198,13 @@ def _parse_date(raw: str | None) -> str | None:
             return date(*(int(g) for g in iso_match.groups())).isoformat()
         except ValueError:
             return None
+    # Every real date format seen live has a separator (-, /, .) or a month name — a bare number
+    # (e.g. "3,180", an amount the alignment-window fallback in _row_value pulled from an
+    # unrelated column when the real date cell was blank — confirmed live 2026-12-08 on Hotel The
+    # Excellency's export) has neither, and fuzzy=True below would otherwise still happily
+    # hallucinate some date out of it rather than failing.
+    if not re.search(r"[-/.]|[A-Za-z]{3}", raw):
+        return None
     try:
         return dateutil_parser.parse(raw, dayfirst=True, fuzzy=True).date().isoformat()
     except (ValueError, OverflowError):
@@ -254,13 +268,21 @@ def _find_vessel(text: str, vessel_lookup: dict[str, str]) -> str | None:
 _COLUMN_ALIGNMENT_WINDOW = 3
 
 
-def _row_value(row: list[str], col_idx: int, claimed: set[int]) -> str:
+def _row_value(row: list[str], col_idx: int, claimed: set[int], reserved: set[int] = frozenset()) -> str:
+    """reserved holds every OTHER field's own header column index (see extract_line_items) — the
+    alignment-window fallback below is only meant to recover a Den-Jet-style offset header
+    (confirmed live: a merged header cell's text sits one or more columns right of its actual data
+    column, which itself has no header of its own); it must never steal a column the header row
+    already assigned to a DIFFERENT field (confirmed live 2026-12-08 on Hotel The Excellency's
+    export: a blank "Date Paid" cell reached left into the populated "Food (Rs.)" column and
+    manufactured a garbage invoice_date from a food-bill amount — that column has its own real
+    meaning and was never misaligned)."""
     if col_idx < len(row) and row[col_idx].strip() and col_idx not in claimed:
         claimed.add(col_idx)
         return row[col_idx]
     for offset in range(1, _COLUMN_ALIGNMENT_WINDOW + 1):
         left = col_idx - offset
-        if 0 <= left < len(row) and row[left].strip() and left not in claimed:
+        if 0 <= left < len(row) and row[left].strip() and left not in claimed and left not in reserved:
             claimed.add(left)
             return row[left]
     return ""
@@ -319,6 +341,26 @@ def _section_currency(row: list[str], column_map: dict[int, str]) -> str | None:
     if amount_cols and not all(c >= len(row) or not row[c].strip() for c in amount_cols):
         return None
     return candidate
+
+
+_PURE_DIGIT_RE = re.compile(r"^\d{4,}$")
+
+
+def _looks_like_merged_invoice_row(invoice_number: str) -> bool:
+    """True when the invoice_number value is clearly TWO real, BARE-NUMERIC invoice numbers stuck
+    together with a space, not one — confirmed live 2026-12-09 on a borderless-PDF vendor
+    (LIBJENG) whose date column isn't in a position _merge_borderless_rows can anchor a new row
+    on, so two consecutive physical data lines get merged into one logical row instead of two
+    (e.g. "14002405 6000356843"). Rather than emit a line item with a nonsense invoice number and
+    a blown-up/nulled amount, skip it — same as a totals row — so the document falls back to the
+    UNPARSED placeholder and surfaces for manual triage instead of silently recording wrong data.
+    Deliberately requires EVERY space-separated piece to be purely digits (no letters, no "/" or
+    "-") — confirmed live the same day a DIFFERENT vendor (Merchant Shipping) genuinely puts two
+    related PO/invoice refs in one cell as "GJGENIN260600132/ GJGENIN260600133", which must NOT be
+    discarded; real invoice numbers almost always carry a letter prefix or separator, so requiring
+    bare digits on every piece is what actually distinguishes the merge artifact."""
+    parts = invoice_number.split()
+    return len(parts) >= 2 and all(_PURE_DIGIT_RE.match(p) for p in parts)
 
 
 def _delta_positional_row(row: list[str], vessel_lookup: dict[str, str]) -> ExtractedLineItem | None:
@@ -410,10 +452,13 @@ def extract_line_items(
             claimed: set[int] = set()
             values: dict[str, str] = {}
             for col_idx, field_name in column_map.items():
-                values[field_name] = _row_value(row, col_idx, claimed)
+                reserved = set(column_map.keys()) - {col_idx}
+                values[field_name] = _row_value(row, col_idx, claimed, reserved)
 
             invoice_number = (values.get("invoice_number") or "").strip()
             if not invoice_number:
+                continue
+            if _looks_like_merged_invoice_row(invoice_number):
                 continue
 
             amount = _parse_amount(values.get("amount"))

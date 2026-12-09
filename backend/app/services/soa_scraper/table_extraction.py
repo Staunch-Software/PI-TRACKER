@@ -228,9 +228,22 @@ def _rebuild_row_by_column(page, cells, column_bounds: list[tuple[float, float]]
 # would otherwise get appended as garbage onto the last row).
 _WORD_GAP = 5.5  # smaller than a real inter-column gap, bigger than normal word-to-word spacing
 _LINE_TOP_TOLERANCE = 2.5
+# "05. Oct 2026" (Wrist Ship Supply's own export — confirmed live 2026-12-09, a period directly
+# after the day-of-month) needs its own alternative: the day-month-year alternative below requires
+# whitespace right after the day digits, which a trailing "." before that whitespace breaks.
+# Without this, NO line in that vendor's table ever anchors a new row (every date cell silently
+# fails to match), so every physical line gets treated as a continuation of the first instead —
+# and since only one continuation is ever allowed per row (see below), extraction silently stops
+# after the second physical line, dropping every remaining real invoice row.
 _ROW_ANCHOR_DATE_RE = re.compile(
-    r"\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b|\b\d{4}-\d{1,2}-\d{1,2}\b|\b\d{1,2}\s+[A-Za-z]{3,9}\s+\d{2,4}\b"
+    r"\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b|\b\d{4}-\d{1,2}-\d{1,2}\b|\b\d{1,2}\.?\s+[A-Za-z]{3,9}\s+\d{2,4}\b"
 )
+# A line made up ENTIRELY of rule/divider characters (an underscore or dash rule, a lone "."),
+# never real prose — confirmed live 2026-12-09 as the ONLY thing separating a borderless PDF
+# table's header line(s) from its own data lines on 2 different vendors (LIBJENG, Wrist Ship
+# Supply), which otherwise breaks them into two separate, individually-useless Table objects (see
+# the header/data-folding step in _borderless_tables below).
+_DIVIDER_LINE_RE = re.compile(r"^[\s._=\-]+$")
 
 
 def _cluster_words_into_lines(words: list[dict]) -> list[list[dict]]:
@@ -274,25 +287,36 @@ def _borderless_tables(page) -> list[tuple[list[list[str]], str]]:
     # title), since that's where this kind of statement names the vessel the run is for.
     runs: list[list[list[tuple[str, float]]]] = []
     contexts: list[str] = []
+    # Parallel to runs/contexts — True when EVERY line skipped immediately before this run was a
+    # pure divider/rule line (see _DIVIDER_LINE_RE), never real prose — used below to recognize a
+    # short header-only run immediately followed by its data, split apart only by a printed rule.
+    gap_is_divider_only: list[bool] = []
     preceding_text_parts: list[str] = []
+    gap_has_prose = False
     current: list[list[tuple[str, float]]] = []
     for cells in per_line_cells:
         if len(cells) >= 2:
             if not current:
                 contexts.append(" ".join(preceding_text_parts))
+                gap_is_divider_only.append(bool(preceding_text_parts) and not gap_has_prose)
                 preceding_text_parts = []
+                gap_has_prose = False
             current.append(cells)
         else:
             if current:
                 runs.append(current)
                 current = []
             if cells:
-                preceding_text_parts.append(cells[0][0])
+                text = cells[0][0]
+                preceding_text_parts.append(text)
+                if not _DIVIDER_LINE_RE.match(text):
+                    gap_has_prose = True
     if current:
         runs.append(current)
 
-    results: list[tuple[list[list[str]], str]] = []
-    for run, context_text in zip(runs, contexts):
+    # (rows, context_text, physical line count, original index into runs/gap_is_divider_only)
+    assembled: list[tuple[list[list[str]], str, int, int]] = []
+    for run_idx, (run, context_text) in enumerate(zip(runs, contexts)):
         if len(run) < 2:
             continue
         best = max(run, key=len)
@@ -301,7 +325,36 @@ def _borderless_tables(page) -> list[tuple[list[list[str]], str]]:
         col_centers = [center for _, center in best]
         rows = _merge_borderless_rows(run, col_centers)
         if rows:
-            results.append((rows, context_text))
+            assembled.append((rows, context_text, len(run), run_idx))
+
+    # A short run (<=2 physical lines, producing <=2 merged rows) immediately followed by a real
+    # table, with nothing but a divider line between them, is a multi-line header that landed in
+    # its own run rather than its data's — confirmed live 2026-12-09 on LIBJENG and Wrist Ship
+    # Supply, whose header line(s) are followed by a printed rule ("___…", "---…", or a lone ".")
+    # before the actual line items. Folded into the FOLLOWING table (not merged via
+    # _merge_borderless_rows' own continuation logic, which has no notion of "this run is really
+    # two logical pieces" and would misparse the result) so line_item_extractor's header-keyword
+    # matching gets a chance to see header and data together at all; never folded across a gap
+    # that also contained real prose, since that's far more likely to mean they're genuinely
+    # unrelated blocks (e.g. a vessel-naming caption between two separate tables).
+    results: list[tuple[list[list[str]], str]] = []
+    i = 0
+    while i < len(assembled):
+        rows, context_text, line_count, run_idx = assembled[i]
+        following = assembled[i + 1] if i + 1 < len(assembled) else None
+        if (
+            line_count <= 2
+            and len(rows) <= 2
+            and following is not None
+            and following[3] == run_idx + 1  # truly adjacent runs, nothing filtered out between them
+            and gap_is_divider_only[following[3]]
+        ):
+            next_rows, next_context, _, _ = following
+            results.append((rows + next_rows, context_text or next_context))
+            i += 2
+            continue
+        results.append((rows, context_text))
+        i += 1
     return results
 
 
