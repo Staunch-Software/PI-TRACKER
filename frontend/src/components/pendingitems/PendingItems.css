@@ -1144,15 +1144,90 @@ body:has(.pending-items-page) .page-content {
   color: var(--color-text-muted);
 }
 
+/* ── Tablet & below (≤1024px): the three structural containers below are written with a
+   2-class selector (.pending-items-page .tracker-X), which out-specificities Tracker.css's
+   own bare `.tracker-X` mobile/tablet rules — so without an equally-specific override here,
+   this page's toolbar/table/pagination never actually lose their 28px desktop side margins
+   on a tablet or phone. ── */
+@media (max-width: 1024px) {
+  .pending-items-page .tracker-toolbar {
+    margin: 0 18px 12px;
+  }
+
+  .pending-items-page .tracker-table-shell {
+    margin: 0 18px;
+  }
+
+  .pending-items-page .tracker-pagination {
+    margin: 0 18px 20px;
+  }
+
+  .overdue-fleet-kpis-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
 @media (max-width: 767px) {
+  html body:has(.pending-items-page) {
+    overflow-x: hidden;
+  }
+
+  html body:has(.pending-items-page) .app-shell {
+    max-width: 100%;
+    overflow-x: hidden;
+  }
+
+  .pending-items-page .tracker-page-header {
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .pending-items-page .tracker-page-header-left {
+    min-width: 0;
+    max-width: 100%;
+    width: 100%;
+    gap: 10px;
+  }
+
+  .pending-items-page .tracker-page-title {
+    max-width: 100%;
+    overflow-wrap: break-word;
+  }
+
+  .pending-items-page .tracker-toolbar {
+    margin: 0 12px 10px;
+  }
+
+  /* The page scrolls as a whole on mobile (see the top-of-file .page-content override), so the
+     table doesn't need a viewport-relative height — let it size to its content instead. */
+  .pending-items-page .tracker-table-shell {
+    margin: 0 12px;
+    height: auto;
+    min-height: 420px;
+  }
+
+  .pending-items-page .tracker-pagination {
+    margin: 0 12px 16px;
+  }
+
   .pending-items-page .tracker-view-tabs {
+    display: flex;
     padding: 4px;
     gap: 4px;
     border-radius: 999px;
+    width: fit-content;
     max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
+  }
+
+  .pending-items-page .tracker-view-tabs::-webkit-scrollbar {
+    height: 4px;
   }
 
   .pending-items-page .tracker-view-tab {
+    flex-shrink: 0;
     height: 33px;
     padding: 0 12px;
     font-size: 12.5px;
@@ -1165,6 +1240,8 @@ body:has(.pending-items-page) .page-content {
     padding: 5px;
     gap: 6px;
     border-radius: 12px;
+    max-width: calc(100% - 24px);
+    min-width: 0;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
   }
@@ -1190,9 +1267,66 @@ body:has(.pending-items-page) .page-content {
     margin-left: 12px;
     margin-right: 12px;
   }
+
+  .pending-pr-tabs-bar {
+    margin: 0 12px 12px;
+    max-width: calc(100% - 24px);
+    min-width: 0;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .pending-pr-tab-btn {
+    flex-shrink: 0;
+  }
+
+  /* Vessel/owner/ageing filter dropdowns in the Detailed-Items toolbar: these use their own
+     `.toolbar-dropdown` markup (not Tracker.css's `.multi-select`/`.more-filters`), so they
+     need their own 2-per-row tile treatment to match the rest of the mobile toolbar. */
+  .pending-items-page .tracker-toolbar > .toolbar-dropdown {
+    flex: 1 1 calc(50% - 4px);
+    min-width: 0;
+    position: static;
+  }
+
+  .pending-items-page .tracker-toolbar > .toolbar-dropdown .toolbar-dropdown-btn {
+    width: 100%;
+    min-width: 0;
+    justify-content: center;
+  }
+
+  .pending-items-page .tracker-toolbar .btn-tracker-action {
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    text-align: center;
+    line-height: 1.25;
+    height: auto;
+    min-height: 36px;
+    padding: 6px 10px;
+  }
+
+  .pending-items-page .toolbar-dropdown-menu {
+    left: 0;
+    right: 0;
+    width: auto;
+    min-width: 0;
+    max-height: 50vh;
+    overflow-y: auto;
+  }
 }
 
 @media (max-width: 480px) {
+  .pending-items-page .tracker-view-tabs {
+    border-radius: 18px;
+  }
+
+  .pending-items-page .tracker-view-tab {
+    height: 32px;
+    padding: 0 10px;
+    font-size: 12px;
+    gap: 5px;
+  }
+
   .pending-stage-tab {
     padding: 0 10px;
     font-size: 12.5px;
@@ -1202,6 +1336,12 @@ body:has(.pending-items-page) .page-content {
   .pending-stage-tab-icon {
     width: 13px;
     height: 13px;
+  }
+
+  .pending-items-page .tracker-toolbar > .toolbar-dropdown .toolbar-dropdown-btn {
+    height: 32px;
+    padding: 0 8px;
+    font-size: 12px;
   }
 }
 
@@ -3170,6 +3310,8 @@ body:has(.pending-items-page) .page-content {
     padding: 0 10px 16px;
     margin: 0;
     gap: 12px;
+    min-width: 0;
+    max-width: 100%;
   }
 
   .pending-kpi-grid {
@@ -3211,19 +3353,26 @@ body:has(.pending-items-page) .page-content {
   .dashboard-search-wrap {
     width: 100%;
     flex: 1 1 100%;
+    min-width: 0;
+    max-width: none;
   }
 
   .pending-role-pills {
     display: flex;
     width: 100%;
+    min-width: 0;
+    max-width: 100%;
     gap: 5px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 2px;
   }
 
   .pending-role-pill {
-    flex: 1;
+    flex: 1 0 auto;
     justify-content: center;
     font-size: 11px;
-    padding: 6px 4px;
+    padding: 0 10px;
     height: 32px;
   }
 
@@ -3234,16 +3383,28 @@ body:has(.pending-items-page) .page-content {
 
   .pending-dashboard-actions {
     display: flex;
+    flex-wrap: wrap;
     width: 100%;
+    min-width: 0;
     gap: 8px;
   }
 
   .pending-dashboard-actions .btn-tracker-action {
-    flex: 1;
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 100%;
     justify-content: center;
     font-size: 11.5px;
-    height: 34px;
-    padding: 0 10px;
+    height: auto;
+    min-height: 34px;
+    padding: 6px 10px;
+    white-space: normal;
+    text-align: center;
+    line-height: 1.25;
+  }
+
+  .pending-dashboard-actions .btn-pending-mail-trigger {
+    flex: 1 1 100%;
   }
 
   .pending-drilldown-guide {
@@ -3252,8 +3413,15 @@ body:has(.pending-items-page) .page-content {
     border-radius: 6px;
   }
 
+  .pending-dashboard-tables-container {
+    min-width: 0;
+    max-width: 100%;
+  }
+
   .pending-dashboard-card {
     border-radius: 10px;
+    min-width: 0;
+    max-width: 100%;
   }
 
   .pending-dashboard-card-header {
@@ -3265,7 +3433,9 @@ body:has(.pending-items-page) .page-content {
 
   .pending-dashboard-card-title-group {
     width: 100%;
+    flex-wrap: wrap;
     justify-content: space-between;
+    gap: 6px;
   }
 
   .pending-dashboard-card-title {
@@ -3274,7 +3444,9 @@ body:has(.pending-items-page) .page-content {
 
   .pending-dashboard-card-stats-pills {
     width: 100%;
+    flex-wrap: wrap;
     justify-content: space-between;
+    gap: 6px;
   }
 
   .pending-stat-pill {
@@ -3319,6 +3491,8 @@ body:has(.pending-items-page) .page-content {
     padding: 0 14px 20px;
     margin: 0;
     gap: 14px;
+    min-width: 0;
+    max-width: 100%;
   }
 
   .pending-kpi-grid {
@@ -3334,14 +3508,22 @@ body:has(.pending-items-page) .page-content {
 
   .dashboard-search-wrap {
     flex: 1 1 100%;
+    min-width: 0;
+    max-width: none;
   }
 
   .pending-role-pills {
     flex: 1 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
   }
 
   .pending-dashboard-actions {
     flex: 0 0 auto;
+    flex-wrap: wrap;
+    max-width: 100%;
   }
 
   .pending-dashboard-card-header {
@@ -4434,6 +4616,75 @@ body:has(.pending-items-page) .page-content {
 .overdue-vessel-pill.active .overdue-vessel-pill-badge {
   background: rgba(255, 255, 255, 0.25);
   color: #FFFFFF;
+}
+
+/* ── Overdue Fleet Summary Card, KPI Grid & Vessel Quick Bar — responsive ── */
+@media (max-width: 767px) {
+  .overdue-fleet-summary-card {
+    margin: 0 12px 14px;
+    padding: 14px 16px;
+  }
+
+  .overdue-fleet-header-icon {
+    width: 34px;
+    height: 34px;
+  }
+
+  .overdue-fleet-header-title {
+    font-size: 13.5px;
+  }
+
+  .overdue-fleet-header-desc {
+    font-size: 12px;
+  }
+
+  .overdue-fleet-kpis-grid {
+    gap: 8px;
+    margin-top: 12px;
+  }
+
+  .overdue-kpi-card {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+
+  .overdue-kpi-icon-wrap {
+    width: 30px;
+    height: 30px;
+  }
+
+  .overdue-kpi-value {
+    font-size: 17px;
+  }
+
+  .overdue-kpi-title {
+    font-size: 10px;
+  }
+
+  .overdue-vessel-quick-bar {
+    margin: 0 12px 12px;
+    gap: 6px;
+  }
+
+  .overdue-vessel-pill {
+    padding: 4px 10px;
+    font-size: 11.5px;
+  }
+}
+
+@media (max-width: 480px) {
+  .overdue-fleet-summary-header {
+    gap: 10px;
+  }
+
+  .overdue-fleet-kpis-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .overdue-kpi-badge {
+    font-size: 9px;
+    padding: 1px 5px;
+  }
 }
 
 /* Spanned Table Layout */
@@ -6328,7 +6579,19 @@ table.data-table.vendor-payment-table tfoot td.vp-tfoot-count {
 
   .vp-top-actions {
     width: 100%;
+    flex-wrap: wrap;
     justify-content: space-between;
+    gap: 8px;
+  }
+
+  .vp-view-toggle {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .vp-toolbar .vp-search-wrap {
+    min-width: 0;
+    max-width: none;
   }
 
   .vp-curr-grid {

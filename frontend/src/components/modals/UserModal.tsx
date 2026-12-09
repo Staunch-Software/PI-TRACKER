@@ -172,6 +172,7 @@ export function UserModal({ user, onClose }: Props) {
     queryKey: ['admin-vessels'],
     queryFn: () => api.get<Vessel[]>('/vessels?include_inactive=true'),
     enabled: isEdit,
+    refetchInterval: false,
   });
 
   const assignedVessels = isEdit

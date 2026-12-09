@@ -728,8 +728,10 @@
 
 .pir-pane-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
   padding: 12px 16px;
   border-bottom: 1px solid #E8EAED;
   background: #FAFAFA;
@@ -1158,6 +1160,22 @@
   order: 100;
   margin-left: 10px;
   white-space: nowrap;
+}
+
+/* "{n} selected" + bulk-assign control: ordered after Search/Export so it groups on the right
+   instead of squeezing in next to the bucket title, and never shrunk/wrapped mid-word. */
+.pir-pane-toolbar > span[style*="gap: 10px"] {
+  order: 101;
+  flex-shrink: 0;
+}
+.pir-pane-toolbar > span[style*="gap: 10px"] span[style*="font-size: 13"] {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.pir-pane-toolbar > span[style*="gap: 10px"] .searchable-select-trigger {
+  width: auto;
+  min-width: 200px;
+  flex-shrink: 0;
 }
 
 /* Header cell layout: label first, then a fixed-width sort arrow, then the filter icon — all in

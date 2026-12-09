@@ -126,6 +126,7 @@ export function LandingReportsPage() {
   const tableLayoutQuery = useQuery({
     queryKey: ['table-layout', TABLE_KEY],
     queryFn: () => api.get<TableLayoutPreference | null>(`/table-layout/${TABLE_KEY}`),
+    refetchInterval: false,
   });
 
   // Seed column layout, page size and filters from the user's saved preference once it loads.

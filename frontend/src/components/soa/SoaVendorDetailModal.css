@@ -170,7 +170,7 @@
 .soa-detail-table {
   table-layout: fixed;
   width: 100%;
-  min-width: 1120px;
+  min-width: 1200px;
   border-collapse: separate;
   border-spacing: 0;
   margin: 0;
@@ -247,9 +247,8 @@
   font-weight: 700;
   color: #1e40af;
   font-size: 13px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 
 .soa-detail-vessel {
@@ -283,7 +282,13 @@
 }
 
 .soa-detail-status-cell {
-  white-space: nowrap;
+  white-space: normal;
+}
+
+.soa-detail-status-cell .status-badge {
+  white-space: normal;
+  max-width: 100%;
+  text-align: center;
 }
 
 .soa-detail-action-cell {

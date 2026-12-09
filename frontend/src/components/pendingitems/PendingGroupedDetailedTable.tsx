@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   PendingItem,
   PendingStageSummaryOwnerGroup,
@@ -231,7 +231,18 @@ export function PendingGroupedDetailedTable({
     };
   }, [items, summaryGroups, role]);
 
-  // Auto-open matching vessels when user comes via Dashboard drilldown or searches / selects a vessel
+  const prevAutoExpandRef = useRef(autoExpandMatches);
+  const groupVesselSignature = useMemo(
+    () =>
+      groupedData.groups
+        .map((g) => `${g.summary.ownerName}:${g.vessels.map((v) => v.summary.vesselName).join(',')}`)
+        .join('|'),
+    [groupedData.groups]
+  );
+
+  // Auto-open matching vessels when user comes via Dashboard drilldown or searches / selects a vessel.
+  // Keyed on the owner/vessel signature rather than groupedData.groups's array identity so
+  // background refetches don't collapse or reset drawers the user currently has open.
   useEffect(() => {
     if (autoExpandMatches && groupedData.groups.length > 0) {
       const next: Record<string, DrawerBracketFilter> = {};
@@ -249,10 +260,12 @@ export function PendingGroupedDetailedTable({
         }
       }
       setExpandedVessels(next);
-    } else if (!autoExpandMatches) {
+    } else if (!autoExpandMatches && prevAutoExpandRef.current) {
       setExpandedVessels({});
     }
-  }, [autoExpandMatches, selectedAgeingBracket, groupedData.groups, role]);
+    prevAutoExpandRef.current = autoExpandMatches;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoExpandMatches, selectedAgeingBracket, groupVesselSignature, role]);
 
   const expandableKeys = useMemo(() => {
     const keys: string[] = [];

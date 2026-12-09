@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../../lib/api';
 import type { AccountCodeAnalysisResponse, PoItemDetail, PoSpendForAccountCode, SyncPoItemsResponse } from '../../shared';
 import { SpinnerIcon } from '../common/SpinnerIcon';
@@ -920,6 +920,7 @@ export function DdAccountCodeTable({
       const qs = params.toString();
       return api.get<AccountCodeAnalysisResponse>(`${apiBasePath}/account-code-analysis${qs ? `?${qs}` : ''}`);
     },
+    placeholderData: keepPreviousData,
   });
 
   // Sync PO items mutation (runs only for newly added POs)

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import './PIR.css';
 import '../pages/Dashboard.css';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
 import { useRole } from '../auth/useRole';
 import { api } from '../lib/api';
 import type { PaginatedResult, PirDepartment, PirDepartmentCounts, PirEntry, Vessel } from '../shared';
@@ -108,6 +108,7 @@ export function PIRPage() {
       params.set('page_size', String(FETCH_ALL_PAGE_SIZE));
       return api.get<PaginatedResult<PirEntry>>(`/pir-entries?${params.toString()}`);
     },
+    placeholderData: keepPreviousData,
   });
 
   const vesselsQuery = useQuery({ queryKey: ['vessels'], queryFn: () => api.get<Vessel[]>('/vessels') });
@@ -115,6 +116,7 @@ export function PIRPage() {
   const tableLayoutQuery = useQuery({
     queryKey: ['table-layout', 'pir_entries'],
     queryFn: () => api.get<TableLayoutPreference | null>('/table-layout/pir_entries'),
+    refetchInterval: false,
   });
 
   useEffect(() => {

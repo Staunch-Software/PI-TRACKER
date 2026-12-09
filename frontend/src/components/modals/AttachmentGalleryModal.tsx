@@ -55,6 +55,7 @@ export function AttachmentGalleryModal({ piEntryId, dprNo, onClose }: Props) {
   const attachmentsQuery = useQuery({
     queryKey: ['attachments', piEntryId],
     queryFn: () => api.get<InvoiceAttachment[]>(`/pi-entries/${piEntryId}/attachments`),
+    refetchInterval: false,
   });
 
   // Automatically select the first attachment when data loads if none is selected

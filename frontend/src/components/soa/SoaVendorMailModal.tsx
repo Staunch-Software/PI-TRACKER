@@ -151,6 +151,7 @@ export function SoaVendorMailModal({ canonicalDomain, onClose, onSuccess }: Prop
     queryKey: ['soa-vendor-mail-preview', canonicalDomain],
     queryFn: () => api.post<SoaVendorMailPreview>(`/soa-entries/vendor/${encodeURIComponent(canonicalDomain)}/mail-preview`),
     staleTime: 60_000,
+    refetchInterval: false,
   });
 
   useEffect(() => {

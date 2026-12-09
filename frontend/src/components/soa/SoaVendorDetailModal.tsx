@@ -212,14 +212,14 @@ export function SoaVendorDetailModal({ vendorLabel, canonicalDomain, items, onCl
           <div className="soa-detail-scroll">
             <table className="soa-detail-table">
               <colgroup>
-                <col style={{ width: 165 }} />
+                <col style={{ width: 195 }} />
                 <col style={{ width: 160 }} />
                 <col style={{ width: 115 }} />
                 <col style={{ width: 125 }} />
                 <col style={{ width: 125 }} />
-                <col style={{ width: 90 }} />
+                <col style={{ width: 130 }} />
                 <col style={{ width: 185 }} />
-                <col style={{ width: 195 }} />
+                <col style={{ width: 165 }} />
               </colgroup>
               <thead>
                 <tr>

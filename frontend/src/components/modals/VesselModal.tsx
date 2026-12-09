@@ -247,6 +247,7 @@ export function VesselModal({ vessel, onClose }: Props) {
   const usersQuery = useQuery({
     queryKey: ['users'],
     queryFn: () => api.get<User[]>('/users'),
+    refetchInterval: false,
   });
   const allUsers = usersQuery.data ?? [];
   const eligibleTsis = allUsers.filter((u) => (u.isActive && u.rank === 'TSI') || (isEdit && u.id === vessel?.assignedTsiId));

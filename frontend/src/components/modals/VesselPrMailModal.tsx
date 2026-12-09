@@ -167,6 +167,7 @@ export function VesselPrMailModal({ vesselName, prType, role = 'ALL', onClose, o
         role,
       } as VesselPrReviewEmailRequest),
     staleTime: 60_000,
+    refetchInterval: false,
   });
 
   // Populate form with default preview data once loaded

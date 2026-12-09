@@ -117,6 +117,7 @@ export function VendorBankRequestModal({ entry, onSent, onClose }: Props) {
   const previewQuery = useQuery({
     queryKey: ['vendor-bank-request-preview', entry.id],
     queryFn: () => api.get<VendorBankRequestPreview>(`/vendor-management/${entry.id}/bank-request-preview`),
+    refetchInterval: false,
   });
 
   useEffect(() => {

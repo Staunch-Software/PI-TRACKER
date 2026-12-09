@@ -126,6 +126,7 @@ export function InvoiceDisputeMailModal({ invoiceNo, onClose, onSuccess }: Props
         invoiceNo,
       }),
     staleTime: 60_000,
+    refetchInterval: false,
   });
 
   useEffect(() => {

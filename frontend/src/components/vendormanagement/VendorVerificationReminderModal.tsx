@@ -89,6 +89,7 @@ export function VendorVerificationReminderModal({ entry, onSent, onClose }: Prop
   const previewQuery = useQuery({
     queryKey: ['vendor-verification-reminder-preview', entry.id],
     queryFn: () => api.get<VendorVerificationReminderPreview>(`/vendor-management/${entry.id}/verification-reminder-preview`),
+    refetchInterval: false,
   });
 
   useEffect(() => {

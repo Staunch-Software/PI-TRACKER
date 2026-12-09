@@ -202,6 +202,7 @@ export function TrackerPage() {
   const tableLayoutQuery = useQuery({
     queryKey: ['table-layout', 'pi_entries'],
     queryFn: () => api.get<TableLayoutPreference | null>('/table-layout/pi_entries'),
+    refetchInterval: false,
   });
 
   // Seed the column layout, page size, and filters from the user's saved preference once it

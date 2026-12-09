@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../lib/api';
 import { AuditAction, type AuditLogEntry, type PaginatedResult, type Vessel } from '../shared';
@@ -68,6 +68,7 @@ export function FeedPage() {
   const feedQuery = useQuery({
     queryKey: ['audit-log', readTab, search, vesselIds, actions, dateFrom, dateTo],
     queryFn: () => api.get<PaginatedResult<AuditLogEntry>>(`/audit-log?${params.toString()}`),
+    placeholderData: keepPreviousData,
   });
 
   const unreadCountQuery = useQuery({

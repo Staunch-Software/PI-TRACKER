@@ -126,11 +126,13 @@ export function VendorAttachmentsModal({ entry, canEdit, onClose }: Props) {
   const smartpalDocsQuery = useQuery({
     queryKey: ['vendor-master-attachments', entry.vendorCode],
     queryFn: () => api.get<VendorMasterAttachment[]>(`/vendor-management/vendor-master/${entry.vendorCode}/attachments`),
+    refetchInterval: false,
   });
 
   const bankDocsQuery = useQuery({
     queryKey: ['vendor-bank-attachments', entry.id],
     queryFn: () => api.get<VendorBankAttachment[]>(`/vendor-management/${entry.id}/attachments`),
+    refetchInterval: false,
   });
 
   const uploadMutation = useMutation({

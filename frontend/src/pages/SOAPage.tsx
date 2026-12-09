@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../lib/api';
 import { SoaMatchSource, type PaginatedResult, type SoaLineItem, type SoaRematchResult } from '../shared';
 import { SearchIcon } from '../components/common/SearchIcon';
@@ -44,6 +44,7 @@ export function SOAPage() {
       params.set('page_size', String(FETCH_ALL_PAGE_SIZE));
       return api.get<PaginatedResult<SoaLineItem>>(`/soa-entries?${params.toString()}`);
     },
+    placeholderData: keepPreviousData,
   });
 
   const rematchMutation = useMutation({

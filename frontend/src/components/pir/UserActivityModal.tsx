@@ -108,6 +108,7 @@ export function UserActivityModal({ onClose }: { onClose: () => void }) {
       const qs = params.toString();
       return api.get<(InvoiceRegistrationSummaryEntry | PirRejectionSummaryEntry)[]>(`${basePath}/summary${qs ? `?${qs}` : ''}`);
     },
+    refetchInterval: false,
   });
 
   // Unfiltered, mode-only roster — used purely to assign each person a STABLE color slot (see
@@ -115,6 +116,7 @@ export function UserActivityModal({ onClose }: { onClose: () => void }) {
   const allTimeSummaryQuery = useQuery({
     queryKey: ['user-activity-summary-all-time', mode],
     queryFn: () => api.get<(InvoiceRegistrationSummaryEntry | PirRejectionSummaryEntry)[]>(`${basePath}/summary`),
+    refetchInterval: false,
   });
 
   const dailyQuery = useQuery({
@@ -126,6 +128,7 @@ export function UserActivityModal({ onClose }: { onClose: () => void }) {
       const qs = params.toString();
       return api.get<(InvoiceRegistrationDailyEntry | PirRejectionDailyEntry)[]>(`${basePath}/daily${qs ? `?${qs}` : ''}`);
     },
+    refetchInterval: false,
   });
 
   const summary = useMemo(

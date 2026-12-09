@@ -25,6 +25,7 @@ export function LandingReportModal({ report, onClose }: Props) {
   const vesselsQuery = useQuery({
     queryKey: ['vessels', 'all'],
     queryFn: () => api.get<Vessel[]>('/vessels?include_inactive=true'),
+    refetchInterval: false,
   });
 
   const saveMutation = useMutation({

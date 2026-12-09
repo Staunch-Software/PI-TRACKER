@@ -172,6 +172,7 @@ export function PendingItemsMailModal({ role, stage, critical = false, mode = 'd
         ...(isDashboard ? {} : critical ? { critical: true } : {}),
       }),
     staleTime: 60_000,
+    refetchInterval: false,
   });
 
   // Populate form with default preview data once loaded

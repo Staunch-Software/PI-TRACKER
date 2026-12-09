@@ -278,6 +278,7 @@ export function DdTrackerPage({
   const tableLayoutQuery = useQuery({
     queryKey: ['table-layout', tableLayoutKey],
     queryFn: () => api.get<TableLayoutPreference | null>(`/table-layout/${tableLayoutKey}`),
+    refetchInterval: false,
   });
 
   useEffect(() => {
