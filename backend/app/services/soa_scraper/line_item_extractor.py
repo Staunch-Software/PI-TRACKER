@@ -43,10 +43,14 @@ _HEADER_KEYWORDS: dict[str, list[str]] = {
     # differently-worded invoice-reference columns neither "invoice no" nor "reference" catches.
     # "bill #" (Hotel The Excellency's guest-bill reconciliation for AMNS crew stays — confirmed
     # live 2026-12-08 — its per-stay "Bill #" is the natural invoice-equivalent key) is distinct
-    # from the existing "bill no" entry (that needs the word "no", this vendor uses "#").
+    # from the existing "bill no" entry (that needs the word "no", this vendor uses "#"). "inv.
+    # number" (LIBJENG's export — confirmed live 2026-12-09, header literally "Inv.Number" with no
+    # space after the period and the full word "Number", not abbreviated to "no") is distinct from
+    # the existing "inv.no"/"invoice number" entries — neither matches this exact spelling.
     "invoice_number": ["transaction#", "transaction no", "txn#", "txn no", "invoice no", "invoice number",
-                        "inv no", "inv.no", "inv#", "invoice #", "invoice / payment", "reference no", "reference",
-                        "ref no", "voucher no", "voucher", "bill no", "bill #", "document no", "our ref"],
+                        "inv no", "inv.no", "inv.number", "inv#", "invoice #", "invoice / payment",
+                        "reference no", "reference", "ref no", "voucher no", "voucher", "bill no", "bill #",
+                        "document no", "our ref"],
     "invoice_date": ["invoice date", "inv date", "bill date", "document date", "date"],
     # "total" (the same ledger export's "Total (FCY)" column — confirmed live) covers a vendor
     # that labels the original amount with no "amount"/"invoice amount" wording at all. "ammount"
@@ -339,6 +343,26 @@ def _section_currency(row: list[str], column_map: dict[int, str]) -> str | None:
     return candidate
 
 
+_PURE_DIGIT_RE = re.compile(r"^\d{4,}$")
+
+
+def _looks_like_merged_invoice_row(invoice_number: str) -> bool:
+    """True when the invoice_number value is clearly TWO real, BARE-NUMERIC invoice numbers stuck
+    together with a space, not one — confirmed live 2026-12-09 on a borderless-PDF vendor
+    (LIBJENG) whose date column isn't in a position _merge_borderless_rows can anchor a new row
+    on, so two consecutive physical data lines get merged into one logical row instead of two
+    (e.g. "14002405 6000356843"). Rather than emit a line item with a nonsense invoice number and
+    a blown-up/nulled amount, skip it — same as a totals row — so the document falls back to the
+    UNPARSED placeholder and surfaces for manual triage instead of silently recording wrong data.
+    Deliberately requires EVERY space-separated piece to be purely digits (no letters, no "/" or
+    "-") — confirmed live the same day a DIFFERENT vendor (Merchant Shipping) genuinely puts two
+    related PO/invoice refs in one cell as "GJGENIN260600132/ GJGENIN260600133", which must NOT be
+    discarded; real invoice numbers almost always carry a letter prefix or separator, so requiring
+    bare digits on every piece is what actually distinguishes the merge artifact."""
+    parts = invoice_number.split()
+    return len(parts) >= 2 and all(_PURE_DIGIT_RE.match(p) for p in parts)
+
+
 def _delta_positional_row(row: list[str], vessel_lookup: dict[str, str]) -> ExtractedLineItem | None:
     """Delta Ship Management's (deltaship.co.jp) "OZELLAR UPDATED SOA" export — confirmed live
     2026-12-07 — has NO header row anywhere in the extracted table at all (every row is data from
@@ -433,6 +457,8 @@ def extract_line_items(
 
             invoice_number = (values.get("invoice_number") or "").strip()
             if not invoice_number:
+                continue
+            if _looks_like_merged_invoice_row(invoice_number):
                 continue
 
             amount = _parse_amount(values.get("amount"))
