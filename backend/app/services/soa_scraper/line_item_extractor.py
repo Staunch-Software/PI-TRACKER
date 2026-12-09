@@ -41,9 +41,12 @@ _HEADER_KEYWORDS: dict[str, list[str]] = {
     # (the Liberian International Ship & Corporate Registry's periodic tonnage-fee statement —
     # confirmed live 2026-12-07, header literally "Invoice / Payment #") are both real but
     # differently-worded invoice-reference columns neither "invoice no" nor "reference" catches.
+    # "bill #" (Hotel The Excellency's guest-bill reconciliation for AMNS crew stays — confirmed
+    # live 2026-12-08 — its per-stay "Bill #" is the natural invoice-equivalent key) is distinct
+    # from the existing "bill no" entry (that needs the word "no", this vendor uses "#").
     "invoice_number": ["transaction#", "transaction no", "txn#", "txn no", "invoice no", "invoice number",
                         "inv no", "inv.no", "inv#", "invoice #", "invoice / payment", "reference no", "reference",
-                        "ref no", "voucher no", "voucher", "bill no", "document no", "our ref"],
+                        "ref no", "voucher no", "voucher", "bill no", "bill #", "document no", "our ref"],
     "invoice_date": ["invoice date", "inv date", "bill date", "document date", "date"],
     # "total" (the same ledger export's "Total (FCY)" column — confirmed live) covers a vendor
     # that labels the original amount with no "amount"/"invoice amount" wording at all. "ammount"
@@ -191,6 +194,13 @@ def _parse_date(raw: str | None) -> str | None:
             return date(*(int(g) for g in iso_match.groups())).isoformat()
         except ValueError:
             return None
+    # Every real date format seen live has a separator (-, /, .) or a month name — a bare number
+    # (e.g. "3,180", an amount the alignment-window fallback in _row_value pulled from an
+    # unrelated column when the real date cell was blank — confirmed live 2026-12-08 on Hotel The
+    # Excellency's export) has neither, and fuzzy=True below would otherwise still happily
+    # hallucinate some date out of it rather than failing.
+    if not re.search(r"[-/.]|[A-Za-z]{3}", raw):
+        return None
     try:
         return dateutil_parser.parse(raw, dayfirst=True, fuzzy=True).date().isoformat()
     except (ValueError, OverflowError):
@@ -254,13 +264,21 @@ def _find_vessel(text: str, vessel_lookup: dict[str, str]) -> str | None:
 _COLUMN_ALIGNMENT_WINDOW = 3
 
 
-def _row_value(row: list[str], col_idx: int, claimed: set[int]) -> str:
+def _row_value(row: list[str], col_idx: int, claimed: set[int], reserved: set[int] = frozenset()) -> str:
+    """reserved holds every OTHER field's own header column index (see extract_line_items) — the
+    alignment-window fallback below is only meant to recover a Den-Jet-style offset header
+    (confirmed live: a merged header cell's text sits one or more columns right of its actual data
+    column, which itself has no header of its own); it must never steal a column the header row
+    already assigned to a DIFFERENT field (confirmed live 2026-12-08 on Hotel The Excellency's
+    export: a blank "Date Paid" cell reached left into the populated "Food (Rs.)" column and
+    manufactured a garbage invoice_date from a food-bill amount — that column has its own real
+    meaning and was never misaligned)."""
     if col_idx < len(row) and row[col_idx].strip() and col_idx not in claimed:
         claimed.add(col_idx)
         return row[col_idx]
     for offset in range(1, _COLUMN_ALIGNMENT_WINDOW + 1):
         left = col_idx - offset
-        if 0 <= left < len(row) and row[left].strip() and left not in claimed:
+        if 0 <= left < len(row) and row[left].strip() and left not in claimed and left not in reserved:
             claimed.add(left)
             return row[left]
     return ""
@@ -410,7 +428,8 @@ def extract_line_items(
             claimed: set[int] = set()
             values: dict[str, str] = {}
             for col_idx, field_name in column_map.items():
-                values[field_name] = _row_value(row, col_idx, claimed)
+                reserved = set(column_map.keys()) - {col_idx}
+                values[field_name] = _row_value(row, col_idx, claimed, reserved)
 
             invoice_number = (values.get("invoice_number") or "").strip()
             if not invoice_number:
