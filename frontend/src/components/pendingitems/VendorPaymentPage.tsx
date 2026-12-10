@@ -211,6 +211,22 @@ function PlainAmount({
   return <span className={`vp-ledger-num ${valueClass}`}>{formatAmount(amount, currency)}</span>;
 }
 
+const VENDOR_DETAILS_TOTAL_FIELDS = 9;
+
+function VendorDetailsPill({ missingFields }: { missingFields: string[] }) {
+  const missingCount = missingFields.length;
+  const presentCount = VENDOR_DETAILS_TOTAL_FIELDS - missingCount;
+  const complete = missingCount === 0;
+  const title = complete
+    ? 'All 9 vendor details present (Email, Mobile, Address, Beneficiary Name, Bank Name, Branch Name, Account Number, IBAN, Swift Code).'
+    : `Missing: ${missingFields.join(', ')}`;
+  return (
+    <span className={`vp-vendor-details-pill ${complete ? 'complete' : 'missing'}`} title={title}>
+      {presentCount}/{VENDOR_DETAILS_TOTAL_FIELDS}
+    </span>
+  );
+}
+
 function PercentBadge({ percent }: { percent: number }) {
   const clamped = Math.max(0, Math.min(100, Math.round(percent)));
   const tone = clamped === 100 ? 'pct-full' : clamped > 0 ? 'pct-partial' : 'pct-none';
@@ -333,7 +349,7 @@ function SortDropdown({ value, onChange }: { value: string; onChange: (val: stri
 
 export function VendorPaymentPage() {
   const [fleet, setFleet] = useState<Fleet>('amns');
-  const [view, setView] = useState<View>('dashboard');
+  const [view, setView] = useState<View>('detailed');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [currencyFilter, setCurrencyFilter] = useState<string | null>(null);
@@ -1045,6 +1061,7 @@ function DetailedTable({
         <table className="data-table vendor-payment-table">
           <colgroup>
             <col style={{ width: 310 }} />
+            <col style={{ width: 110 }} />
             <col style={{ width: 88 }} />
             <col style={{ width: 88 }} />
             <col style={{ width: 92 }} />
@@ -1060,6 +1077,11 @@ function DetailedTable({
                 <div className="th-content-wrap">
                   <span className="th-dot dot-owner" />
                   <span>Vendor {sortIndicator('vendorName')}</span>
+                </div>
+              </th>
+              <th rowSpan={2} className="vp-th-single" title="Which of the 9 standard vendor details (Email, Mobile, Address + the 6 SmartPAL Bank Details tab fields) are on file.">
+                <div className="th-content-wrap center">
+                  <span>Vendor Details</span>
                 </div>
               </th>
               <th rowSpan={2} className="vp-th-single sortable-col" onClick={() => onSort('invoiceCount')}>
@@ -1136,6 +1158,9 @@ function DetailedTable({
                         </div>
                       </div>
                     </td>
+                    <td className="vp-td-spanned vp-td-vendor-details">
+                      <VendorDetailsPill missingFields={vendor.vendorDetailsMissingFields ?? []} />
+                    </td>
                     <td className="vp-td-spanned vp-td-count">
                       <span className="vp-inv-total-num">{vendor.invoiceCount}</span>
                     </td>
@@ -1198,6 +1223,9 @@ function DetailedTable({
                               </div>
                             </div>
                           </td>
+                          <td rowSpan={span} className="vp-td-spanned vp-td-vendor-details">
+                            <VendorDetailsPill missingFields={vendor.vendorDetailsMissingFields ?? []} />
+                          </td>
                           <td rowSpan={span} className="vp-td-spanned vp-td-count">
                             <span className="vp-inv-total-num">{vendor.invoiceCount}</span>
                           </td>
@@ -1251,7 +1279,7 @@ function DetailedTable({
                   <tr key={ct.currency} className={idx === 0 ? 'vp-tfoot-first' : 'vp-tfoot-cont'}>
                     {idx === 0 && (
                       <>
-                        <td rowSpan={footerSpan} className="vp-tfoot-spanned vp-tfoot-label">
+                        <td rowSpan={footerSpan} colSpan={2} className="vp-tfoot-spanned vp-tfoot-label">
                           <span className="vp-tfoot-title">{isFiltered ? 'Filtered Total' : 'Grand Total'}</span>
                         </td>
                         <td rowSpan={footerSpan} className="vp-tfoot-spanned vp-tfoot-count">

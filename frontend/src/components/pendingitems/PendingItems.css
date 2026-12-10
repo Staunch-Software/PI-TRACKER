@@ -6312,6 +6312,35 @@ table.data-table.vendor-payment-table td.vp-td-count-rule {
   border-right: 1px solid #e9eef5;
 }
 
+table.data-table.vendor-payment-table td.vp-td-vendor-details {
+  text-align: center;
+  border-right: 1px solid #e9eef5;
+}
+
+.vp-vendor-details-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 40px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+}
+
+.vp-vendor-details-pill.complete {
+  background: #ecfdf5;
+  color: #047857;
+}
+
+.vp-vendor-details-pill.missing {
+  background: #fff7ed;
+  color: #c2410c;
+}
+
 table.data-table.vendor-payment-table td.vp-td-curr {
   text-align: center;
   padding: 10px 10px;

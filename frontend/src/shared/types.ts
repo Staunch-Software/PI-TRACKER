@@ -324,6 +324,7 @@ export interface VendorPaymentVendorRow {
   currencyTotals: VendorPaymentCurrencyTotal[];
   primaryCurrency: string | null;
   paidPercent: number | null;
+  vendorDetailsMissingFields: string[];
 }
 
 export interface VendorPaymentFleetTotals {

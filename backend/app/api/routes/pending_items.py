@@ -27,6 +27,7 @@ from app.models.pr_entry import PrEntry
 from app.models.smartpal_invoice_entry import SmartpalInvoiceEntry
 from app.models.pending_weekly_snapshot import PendingWeeklySnapshot
 from app.models.user import User
+from app.models.vendor_bank_detail import VendorBankDetail
 from app.models.vendor_master_entry import VendorMasterEntry
 from app.services import vessel_owners
 from app.services.vendor_payment_export import VendorPaymentInvoiceItem, build_vendor_payment_workbook
@@ -2890,11 +2891,68 @@ def _aggregate_vendor_payment_summary(
     return VendorPaymentSummaryResponse(fleet=fleet, vendors=vendor_rows, totals=totals)
 
 
+# Same 9-field "vendor details" definition as vendor_management.py's Vendor Details / Bank Details
+# Status columns (VENDOR_DETAIL_FIELDS in VendorManagementTable.tsx + _BANK_MANDATORY_FIELDS in
+# vendor_management.py) — kept as a separate copy here since this module's vendor rows are keyed by
+# free-text vendor_name, not vendor_code; update both by hand if either set of fields changes.
+_VENDOR_MASTER_DETAIL_FIELDS: list[tuple[str, str]] = [
+    ("email", "Email"),
+    ("phone_1", "Mobile"),
+    ("address", "Address"),
+]
+_VENDOR_BANK_DETAIL_FIELDS: list[tuple[str, str]] = [
+    ("beneficiary_name", "Beneficiary Name"),
+    ("bank_name", "Bank Name"),
+    ("branch_name", "Branch Name"),
+    ("account_number", "Account Number"),
+    ("iban", "IBAN"),
+    ("swift_code", "Swift Code"),
+]
+
+
+def _attach_vendor_details_missing(db: Session, vendor_rows: list[VendorPaymentVendorRow]) -> None:
+    """Populates vendor_details_missing_fields on each row in place, matched by normalized vendor
+    name (same stance as _resolve_vendor_email above — smartpal_invoice_entries.vendor_name is free
+    text, not a foreign key to vendor_master_entries). A vendor with no matching master row is
+    treated as fully missing (9/9), same stance vendor_management.py takes for an untracked vendor."""
+    if not vendor_rows:
+        return
+
+    masters_by_name: dict[str, VendorMasterEntry] = {}
+    for m in db.query(VendorMasterEntry).all():
+        if m.vendor_name:
+            masters_by_name.setdefault(m.vendor_name.strip().casefold(), m)
+
+    vendor_codes = {m.vendor_code for m in masters_by_name.values()}
+    bank_rows_by_code: dict[str, VendorBankDetail] = {}
+    if vendor_codes:
+        for row in db.query(VendorBankDetail).filter(VendorBankDetail.vendor_code.in_(vendor_codes)).all():
+            existing = bank_rows_by_code.get(row.vendor_code)
+            if existing is None or (row.is_default and not existing.is_default):
+                bank_rows_by_code[row.vendor_code] = row
+
+    all_labels = [label for _, label in _VENDOR_MASTER_DETAIL_FIELDS] + [label for _, label in _VENDOR_BANK_DETAIL_FIELDS]
+    for row in vendor_rows:
+        master = masters_by_name.get(row.vendor_name.strip().casefold())
+        if not master:
+            row.vendor_details_missing_fields = list(all_labels)
+            continue
+        missing = [label for attr, label in _VENDOR_MASTER_DETAIL_FIELDS if not getattr(master, attr)]
+        bank_row = bank_rows_by_code.get(master.vendor_code)
+        if not bank_row:
+            missing.extend(label for _, label in _VENDOR_BANK_DETAIL_FIELDS)
+        else:
+            missing.extend(label for attr, label in _VENDOR_BANK_DETAIL_FIELDS if not getattr(bank_row, attr))
+        row.vendor_details_missing_fields = missing
+
+
 def _compute_vendor_payment_summary(db: Session, fleet: str, search: str | None) -> VendorPaymentSummaryResponse:
     """Vendor-wise paid vs unpaid invoice totals for the Vendor Payment tab (Finally Approved
     non-crew invoices, keeping amounts per currency)."""
     invoices = _fetch_vendor_payment_invoices(db, fleet)
-    return _aggregate_vendor_payment_summary(fleet, invoices, search)
+    summary = _aggregate_vendor_payment_summary(fleet, invoices, search)
+    _attach_vendor_details_missing(db, summary.vendors)
+    return summary
 
 
 @router.get("/vendor-payment-summary", response_model=VendorPaymentSummaryResponse)
