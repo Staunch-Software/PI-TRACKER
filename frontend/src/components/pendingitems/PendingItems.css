@@ -6315,6 +6315,13 @@ table.data-table.vendor-payment-table td.vp-td-count-rule {
 table.data-table.vendor-payment-table td.vp-td-vendor-details {
   text-align: center;
   border-right: 1px solid #e9eef5;
+  overflow: visible;
+}
+
+.vp-vendor-details-wrap {
+  position: relative;
+  display: inline-flex;
+  outline: none;
 }
 
 .vp-vendor-details-pill {
@@ -6329,6 +6336,7 @@ table.data-table.vendor-payment-table td.vp-td-vendor-details {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   cursor: default;
+  transition: box-shadow 0.15s ease;
 }
 
 .vp-vendor-details-pill.complete {
@@ -6339,6 +6347,111 @@ table.data-table.vendor-payment-table td.vp-td-vendor-details {
 .vp-vendor-details-pill.missing {
   background: #fff7ed;
   color: #c2410c;
+}
+
+.vp-vendor-details-wrap:hover .vp-vendor-details-pill,
+.vp-vendor-details-wrap:focus-visible .vp-vendor-details-pill {
+  box-shadow: 0 0 0 3px rgba(15, 23, 42, 0.08);
+}
+
+.vp-vendor-details-tooltip {
+  position: absolute;
+  top: calc(100% + 10px);
+  left: 50%;
+  transform: translate(-50%, -4px);
+  z-index: 60;
+  min-width: 220px;
+  max-width: 280px;
+  background: #0f172a;
+  border-radius: 12px;
+  padding: 12px 14px;
+  box-shadow: 0 16px 32px rgba(15, 23, 42, 0.32), 0 3px 8px rgba(15, 23, 42, 0.2);
+  text-align: left;
+  white-space: normal;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+.vp-vendor-details-tooltip::before {
+  content: '';
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  border: 6px solid transparent;
+  border-bottom-color: #0f172a;
+}
+
+.vp-vendor-details-wrap:hover .vp-vendor-details-tooltip,
+.vp-vendor-details-wrap:focus-visible .vp-vendor-details-tooltip {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0);
+}
+
+.vp-vdt-heading {
+  display: block;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  margin-bottom: 8px;
+  padding-bottom: 7px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.vp-vdt-heading.complete {
+  color: #6ee7b7;
+}
+
+.vp-vdt-heading.missing {
+  color: #fca5a5;
+}
+
+.vp-vdt-checklist {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.vp-vdt-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: #e2e8f0;
+}
+
+.vp-vdt-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  font-size: 9px;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.vp-vdt-row.is-present .vp-vdt-icon {
+  background: rgba(16, 185, 129, 0.22);
+  color: #6ee7b7;
+}
+
+.vp-vdt-row.is-present span:last-child {
+  color: #94a3b8;
+}
+
+.vp-vdt-row.is-missing .vp-vdt-icon {
+  background: rgba(248, 113, 113, 0.22);
+  color: #fca5a5;
+}
+
+.vp-vdt-row.is-missing span:last-child {
+  color: #f1f5f9;
+  font-weight: 600;
 }
 
 table.data-table.vendor-payment-table td.vp-td-curr {

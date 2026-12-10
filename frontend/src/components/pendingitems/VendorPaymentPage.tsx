@@ -211,18 +211,50 @@ function PlainAmount({
   return <span className={`vp-ledger-num ${valueClass}`}>{formatAmount(amount, currency)}</span>;
 }
 
-const VENDOR_DETAILS_TOTAL_FIELDS = 9;
+// Same fixed 9-field order as VendorManagementTable.tsx's VENDOR_DETAIL_FIELDS + BANK_FIELD_LABELS.
+const VENDOR_DETAILS_ALL_FIELDS = [
+  'Email',
+  'Mobile',
+  'Address',
+  'Beneficiary Name',
+  'Bank Name',
+  'Branch Name',
+  'Account Number',
+  'IBAN',
+  'Swift Code',
+];
+const VENDOR_DETAILS_TOTAL_FIELDS = VENDOR_DETAILS_ALL_FIELDS.length;
 
 function VendorDetailsPill({ missingFields }: { missingFields: string[] }) {
-  const missingCount = missingFields.length;
+  const missingSet = new Set(missingFields);
+  const missingCount = missingSet.size;
   const presentCount = VENDOR_DETAILS_TOTAL_FIELDS - missingCount;
   const complete = missingCount === 0;
-  const title = complete
-    ? 'All 9 vendor details present (Email, Mobile, Address, Beneficiary Name, Bank Name, Branch Name, Account Number, IBAN, Swift Code).'
-    : `Missing: ${missingFields.join(', ')}`;
+  const ariaLabel = complete
+    ? 'All 9 vendor details on file'
+    : `${presentCount} of 9 vendor details on file, missing ${missingFields.join(', ')}`;
+
   return (
-    <span className={`vp-vendor-details-pill ${complete ? 'complete' : 'missing'}`} title={title}>
-      {presentCount}/{VENDOR_DETAILS_TOTAL_FIELDS}
+    <span className="vp-vendor-details-wrap" tabIndex={0} aria-label={ariaLabel}>
+      <span className={`vp-vendor-details-pill ${complete ? 'complete' : 'missing'}`}>
+        {presentCount}/{VENDOR_DETAILS_TOTAL_FIELDS}
+      </span>
+      <span className="vp-vendor-details-tooltip" role="tooltip">
+        <span className={`vp-vdt-heading ${complete ? 'complete' : 'missing'}`}>
+          {complete ? 'All 9 details on file' : `${missingCount} of 9 details missing`}
+        </span>
+        <span className="vp-vdt-checklist">
+          {VENDOR_DETAILS_ALL_FIELDS.map((field) => {
+            const present = !missingSet.has(field);
+            return (
+              <span key={field} className={`vp-vdt-row ${present ? 'is-present' : 'is-missing'}`}>
+                <span className="vp-vdt-icon">{present ? '✓' : '✕'}</span>
+                <span>{field}</span>
+              </span>
+            );
+          })}
+        </span>
+      </span>
     </span>
   );
 }
