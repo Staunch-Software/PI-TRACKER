@@ -529,19 +529,27 @@ def scrape_vendor_detail(vendor_code: str) -> None:
         db.close()
 
 
-def run_bulk_detail_scrape(run_id: uuid.UUID) -> None:
-    """Entry point for the "Scrape All Vendor Details" button (All Vendors tab) — called via
-    FastAPI BackgroundTasks, same fire-and-forget pattern as scrape_vendor_detail above. Walks
-    every vendor_master_entries row with no detail_scraped_at yet, one at a time (never
-    concurrently — see this module's own docstring on why), updating `run_id`'s
-    VendorDetailBulkScrapeRun row after each vendor so progress is visible mid-run to anyone
-    polling the status endpoint.
+def run_bulk_detail_scrape(run_id: uuid.UUID, force: bool = False) -> None:
+    """Entry point for the "Scrape All Vendor Details" / "Force Refresh All" buttons (All Vendors
+    tab) — called via FastAPI BackgroundTasks, same fire-and-forget pattern as
+    scrape_vendor_detail above. One at a time (never concurrently — see this module's own
+    docstring on why), updating `run_id`'s VendorDetailBulkScrapeRun row after each vendor so
+    progress is visible mid-run to anyone polling the status endpoint.
+
+    force=False (default, "gaps" mode): only vendors with no detail_scraped_at yet — the original
+    button's behavior, for filling in vendors that have never been scraped at all.
+    force=True ("force" mode, added 2026-12-10): every vendor, including ones already scraped
+    before — for when SmartPAL's own data changed after a vendor's first scrape and the per-vendor
+    "Refresh" button hasn't been clicked for it. Realistically many hours longer than "gaps" mode
+    for the full ~1,098-vendor fleet.
 
     Deliberately reuses scrape_vendor_detail() unchanged rather than inlining its logic — that
     function already opens/closes its own browser and DB session per vendor and never raises (its
     own outer try/except always logs and returns cleanly on a per-vendor failure), so success vs.
     failure here is detected the only way available without changing its signature: comparing
-    master.detail_scraped_at immediately before and after the call."""
+    master.detail_scraped_at immediately before and after the call (works the same whether
+    `before` is None, as in "gaps" mode, or an older real timestamp, as in "force" mode — either
+    way a successful re-scrape produces a strictly later `after`)."""
     db = SessionLocal()
     try:
         run = db.get(VendorDetailBulkScrapeRun, run_id)
@@ -549,12 +557,10 @@ def run_bulk_detail_scrape(run_id: uuid.UUID) -> None:
             log.error(f"[VENDOR]   Bulk scrape run {run_id} not found — aborting.")
             return
 
-        vendor_codes = [
-            r[0]
-            for r in db.query(VendorMasterEntry.vendor_code)
-            .filter(VendorMasterEntry.detail_scraped_at.is_(None))
-            .all()
-        ]
+        query = db.query(VendorMasterEntry.vendor_code)
+        if not force:
+            query = query.filter(VendorMasterEntry.detail_scraped_at.is_(None))
+        vendor_codes = [r[0] for r in query.all()]
         run.total = len(vendor_codes)
         db.commit()
 

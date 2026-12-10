@@ -29,6 +29,12 @@ class VendorDetailBulkScrapeRun(Base):
     # BankDetailsStatus (core/enums.py), not a DB enum.
     status: Mapped[str] = mapped_column(Text, nullable=False, default="running")
 
+    # "gaps" (only vendors never detail-scraped before, the original button's behavior) or "force"
+    # (every vendor, even ones already scraped — added 2026-12-10 so SmartPAL updates made *after*
+    # a vendor's first scrape actually make it into our DB without waiting on someone to notice and
+    # click that vendor's individual "Refresh" button).
+    mode: Mapped[str] = mapped_column(Text, nullable=False, default="gaps")
+
     total: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     completed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     succeeded: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

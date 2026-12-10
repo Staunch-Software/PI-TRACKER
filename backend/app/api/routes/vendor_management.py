@@ -1238,6 +1238,7 @@ def _bulk_scrape_run_out(db: Session, run: VendorDetailBulkScrapeRun) -> VendorD
     return VendorDetailBulkScrapeRunOut(
         id=run.id,
         status=run.status,
+        mode=run.mode,
         total=run.total,
         completed=run.completed,
         succeeded=run.succeeded,
@@ -1262,18 +1263,28 @@ def start_bulk_scrape(
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: User = Depends(_writers),
+    force: bool = Query(
+        default=False,
+        description="If true, re-scrapes every vendor, including ones already detail-scraped before "
+        "(not just never-scraped ones) — for picking up SmartPAL changes made after a vendor's first scrape.",
+    ),
 ) -> VendorDetailBulkScrapeRunOut:
-    """Starts a background job detail-scraping every vendor that's never been detail-scraped yet
-    (see run_bulk_detail_scrape) — one at a time, realistically 1-3+ hours for the fleet's first
-    run. 409s if one's already running rather than letting two pile up (SmartPAL only tolerates one
-    logged-in session at a time for this scraper)."""
+    """Starts a background job detail-scraping vendors (see run_bulk_detail_scrape) — one at a
+    time, realistically 1-3+ hours for "gaps" mode on the fleet's first run, and considerably
+    longer for "force" mode since it re-scrapes everyone rather than just the gaps. 409s if one's
+    already running rather than letting two pile up (SmartPAL only tolerates one logged-in session
+    at a time for this scraper)."""
     existing = _latest_bulk_scrape_run(db)
     if existing and existing.status == "running":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A bulk scrape is already running.")
 
-    total = db.query(VendorMasterEntry).filter(VendorMasterEntry.detail_scraped_at.is_(None)).count()
+    query = db.query(VendorMasterEntry)
+    if not force:
+        query = query.filter(VendorMasterEntry.detail_scraped_at.is_(None))
+    total = query.count()
     run = VendorDetailBulkScrapeRun(
         status="completed" if total == 0 else "running",
+        mode="force" if force else "gaps",
         total=total,
         started_by=current_user.id,
         finished_at=datetime.now() if total == 0 else None,
@@ -1283,7 +1294,7 @@ def start_bulk_scrape(
     db.refresh(run)
 
     if total > 0:
-        background_tasks.add_task(run_bulk_detail_scrape, run.id)
+        background_tasks.add_task(run_bulk_detail_scrape, run.id, force)
 
     return _bulk_scrape_run_out(db, run)
 

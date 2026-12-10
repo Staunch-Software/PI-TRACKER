@@ -197,6 +197,7 @@ class VendorDetailBulkScrapeRunOut(CamelModel):
 
     id: uuid.UUID
     status: str
+    mode: str = "gaps"  # "gaps" (never-scraped only) or "force" (every vendor, re-scraped)
     total: int
     completed: int
     succeeded: int

@@ -261,7 +261,8 @@ export function VendorManagementPage() {
   });
 
   const startBulkScrapeMutation = useMutation({
-    mutationFn: () => api.post<VendorDetailBulkScrapeRun>('/vendor-management/all/bulk-refresh', {}),
+    mutationFn: (force: boolean) =>
+      api.post<VendorDetailBulkScrapeRun>(`/vendor-management/all/bulk-refresh?force=${force}`, {}),
     onSuccess: (run) => {
       queryClient.setQueryData(['vendor-bulk-scrape-status'], run);
       if (run.status === 'completed') invalidateLists();
@@ -372,19 +373,37 @@ export function VendorManagementPage() {
               <div className="vendor-bulk-scrape-progress" title={bulkRun.currentVendorCode ? `Currently: ${bulkRun.currentVendorCode}` : undefined}>
                 <div className="tracker-loading-spinner" style={{ width: 16, height: 16 }} />
                 <span>
-                  Scraping vendor details… {bulkRun.completed} / {bulkRun.total}
+                  {bulkRun.mode === 'force' ? 'Force-refreshing' : 'Scraping'} vendor details… {bulkRun.completed} / {bulkRun.total}
                   {bulkRun.failed > 0 ? ` (${bulkRun.failed} failed)` : ''}
                 </span>
               </div>
             ) : (
-              <button
-                className="btn-tracker-action btn-tracker-secondary"
-                onClick={() => startBulkScrapeMutation.mutate()}
-                disabled={startBulkScrapeMutation.isPending}
-                title="Detail-scrapes every vendor that's never had its address/phone/bank details pulled from SmartPAL yet — can take a while for a large batch."
-              >
-                Scrape All Vendor Details
-              </button>
+              <>
+                <button
+                  className="btn-tracker-action btn-tracker-secondary"
+                  onClick={() => startBulkScrapeMutation.mutate(false)}
+                  disabled={startBulkScrapeMutation.isPending}
+                  title="Detail-scrapes every vendor that's never had its address/phone/bank details pulled from SmartPAL yet — can take a while for a large batch."
+                >
+                  Scrape All Vendor Details
+                </button>
+                <button
+                  className="btn-tracker-action btn-tracker-secondary"
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        "Force refresh every vendor's details from SmartPAL, including ones already scraped before? This re-scrapes the entire fleet (can take many hours) and blocks other vendor scrapes while it runs."
+                      )
+                    ) {
+                      startBulkScrapeMutation.mutate(true);
+                    }
+                  }}
+                  disabled={startBulkScrapeMutation.isPending}
+                  title="Re-scrapes every vendor's address/phone/bank details from SmartPAL, even ones already scraped before — use this when SmartPAL's own data changed after the first scrape. Takes much longer than 'Scrape All Vendor Details'."
+                >
+                  Force Refresh All Vendors
+                </button>
+              </>
             )
           )}
         </div>

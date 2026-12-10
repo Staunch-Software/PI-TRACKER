@@ -1035,6 +1035,7 @@ export interface VendorActivityEntry {
 export interface VendorDetailBulkScrapeRun {
   id: string;
   status: 'running' | 'completed' | 'failed';
+  mode: 'gaps' | 'force';
   total: number;
   completed: number;
   succeeded: number;
