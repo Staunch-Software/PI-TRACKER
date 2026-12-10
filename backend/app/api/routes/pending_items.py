@@ -2982,6 +2982,8 @@ def export_vendor_payment_summary(
     fleets = ("amns", "other") if fleet == "both" else (fleet,)
     invoices_by_fleet = {f: _fetch_vendor_payment_invoices(db, f) for f in fleets}
     summaries = [_aggregate_vendor_payment_summary(f, invoices_by_fleet[f], None) for f in fleets]
+    for summary in summaries:
+        _attach_vendor_details_missing(db, summary.vendors)
     workbook = build_vendor_payment_workbook(
         summaries,
         invoices_by_fleet=invoices_by_fleet,
