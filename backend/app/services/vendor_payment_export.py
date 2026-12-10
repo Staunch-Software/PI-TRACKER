@@ -90,12 +90,6 @@ _LEDGER_COLUMN_WIDTHS: dict[int, float] = {
     10: 14,  # Overall -> % Paid
 }
 
-# Same 9-field "vendor details" definition as VendorPaymentPage's Vendor Details column (and
-# ultimately vendor_management.py's Vendor Details / Bank Details Status columns) — see
-# pending_items.py's _attach_vendor_details_missing, which populates
-# VendorPaymentVendorRow.vendor_details_missing_fields before this module ever sees it.
-_VENDOR_DETAILS_TOTAL_FIELDS = 9
-
 
 def _vendor_details_cell_style(missing_count: int) -> tuple[PatternFill, Font]:
     if missing_count == 0:
@@ -827,9 +821,10 @@ def _populate_vendor_payment_sheet(
                 _set_link(c_vendor, all_sheet_name, all_coord, font=font_vendor)
 
             vd_missing = vendor.vendor_details_missing_fields or []
-            vd_present = _VENDOR_DETAILS_TOTAL_FIELDS - len(vd_missing)
+            vd_total = len(vendor.vendor_details_all_fields) or 8
+            vd_present = vd_total - len(vd_missing)
             vd_fill, vd_font = _vendor_details_cell_style(len(vd_missing))
-            c_vd = ws.cell(row=start_r, column=2, value=f"{vd_present}/{_VENDOR_DETAILS_TOTAL_FIELDS}")
+            c_vd = ws.cell(row=start_r, column=2, value=f"{vd_present}/{vd_total}")
             if vd_missing:
                 c_vd.comment = Comment(f"Missing: {', '.join(vd_missing)}", "PI Tracker")
             _style_box(

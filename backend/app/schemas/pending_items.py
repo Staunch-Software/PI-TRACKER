@@ -290,12 +290,17 @@ class VendorPaymentVendorRow(CamelModel):
     # anywhere in this app); the Detailed view's per-currency columns are the source of truth.
     primary_currency: str | None = None
     paid_percent: float | None = None
-    # Which of the 9 standard vendor-detail fields (Email/Mobile/Address + the 6 SmartPAL Bank
-    # Details tab fields) are missing for this vendor — same 9-field definition Vendor Management's
-    # own "Vendor Details"/"Bank Details Status" columns use. Empty list = all 9 present. A vendor
-    # name here that can't be matched to vendor_master_entries is treated as fully missing (9/9),
-    # same stance vendor_management.py takes for an untracked vendor.
+    # Which of the 8 standard vendor-detail fields (Email/Mobile/Address + 5 SmartPAL Bank Details
+    # tab fields — IBAN is no longer mandatory, see vendor_details_all_fields) are missing for this
+    # vendor — same field definition Vendor Management's own "Vendor Details"/"Bank Details Status"
+    # columns use. Empty list = all present. A vendor name here that can't be matched to
+    # vendor_master_entries is treated as fully missing, same stance vendor_management.py takes for
+    # an untracked vendor.
     vendor_details_missing_fields: list[str] = []
+    # This vendor's exact ordered 8-label set — only the Account Number label varies ("Account
+    # Number" vs "Account Number / IBAN", see pending_items.py's _vendor_account_number_label), so
+    # the frontend can't use one fixed label list for every vendor anymore.
+    vendor_details_all_fields: list[str] = []
 
 
 class VendorPaymentFleetTotals(CamelModel):

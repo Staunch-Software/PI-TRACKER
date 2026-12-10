@@ -55,14 +55,16 @@ router = APIRouter(
 
 _writers = require_roles(UserRole.ADMIN, UserRole.EDITOR)
 
-# The 6 fields SmartPAL's own Bank Details tab is checked against (same set the purchaser manually
+# The 5 fields SmartPAL's own Bank Details tab is checked against (same set the purchaser manually
 # re-keys into the Verified Bank Fields column) — (VendorBankDetail attribute, display label).
+# IBAN was dropped from this mandatory set 2026-12-10 (confirmed with the user) — it's no longer
+# required for completeness, but still shown folded into the Account Number row's label (see
+# _account_number_label) whenever SmartPAL has it on file, since it's still useful banking context.
 _BANK_MANDATORY_FIELDS: list[tuple[str, str]] = [
     ("beneficiary_name", "Beneficiary Name"),
     ("bank_name", "Bank Name"),
     ("branch_name", "Branch Name"),
     ("account_number", "Account Number"),
-    ("iban", "IBAN"),
     ("swift_code", "Swift Code"),
 ]
 
@@ -99,11 +101,27 @@ def _bank_rep_row(db: Session, vendor_code: str) -> tuple[VendorBankDetail | Non
     return rep, len(rows)
 
 
-def _pal_bank_completeness(bank_row: VendorBankDetail | None) -> tuple[bool, list[str]]:
+def _account_number_label(bank_row: VendorBankDetail | None) -> str:
+    """IBAN isn't itself a mandatory field anymore, but SmartPAL's IBAN value (when present) is
+    still worth surfacing, so it rides along on the Account Number row's label instead."""
+    return "Account Number / IBAN" if bank_row and bank_row.iban else "Account Number"
+
+
+def _bank_field_label(attr: str, label: str, bank_row: VendorBankDetail | None) -> str:
+    return _account_number_label(bank_row) if attr == "account_number" else label
+
+
+def _pal_bank_completeness(bank_row: VendorBankDetail | None) -> tuple[bool, list[str], list[str]]:
+    """Returns (complete, missing_labels, all_labels). all_labels is this vendor's exact ordered
+    label set — only the Account Number label varies (see _account_number_label) — so the frontend
+    can render a full present/missing checklist, not just what's missing."""
+    all_labels = [_bank_field_label(attr, label, bank_row) for attr, label in _BANK_MANDATORY_FIELDS]
     if not bank_row:
-        return False, [label for _, label in _BANK_MANDATORY_FIELDS]
-    missing = [label for attr, label in _BANK_MANDATORY_FIELDS if not getattr(bank_row, attr)]
-    return len(missing) == 0, missing
+        return False, list(all_labels), all_labels
+    missing = [
+        _bank_field_label(attr, label, bank_row) for attr, label in _BANK_MANDATORY_FIELDS if not getattr(bank_row, attr)
+    ]
+    return len(missing) == 0, missing, all_labels
 
 
 def _attachments_map(
@@ -190,7 +208,7 @@ def _to_out(
     if attachments is None and code:
         attachments = _single_vendor_attachments(db, code, entry)
     has_mandatory = bool(master and master.email and master.address and master.phone_1)
-    pal_complete, pal_missing = _pal_bank_completeness(bank_row)
+    pal_complete, pal_missing, pal_labels = _pal_bank_completeness(bank_row)
     return VendorTrackerEntryOut(
         id=entry.id if entry else None,
         seq_no=entry.seq_no if entry else None,
@@ -227,6 +245,7 @@ def _to_out(
         bank_details_count=bank_count,
         bank_details_in_pal_complete=pal_complete,
         bank_details_in_pal_missing_fields=pal_missing,
+        bank_details_in_pal_field_labels=pal_labels,
         attachments=attachments or [],
     )
 
@@ -511,7 +530,7 @@ def _build_vendor_tracker_export_response(
 
     for idx, (code, master, entry) in enumerate(pairs, start=1):
         bank_row, _bank_count = bank_reps.get(code, (None, 0))
-        pal_complete, pal_missing = _pal_bank_completeness(bank_row)
+        pal_complete, _pal_missing, _pal_labels = _pal_bank_completeness(bank_row)
 
         if pal_complete:
             bank_status_label = "Complete"
@@ -1374,7 +1393,7 @@ def get_bank_request_preview(entry_id: uuid.UUID, db: Session = Depends(get_db))
         )
 
     bank_row, _ = _bank_rep_row(db, entry.vendor_code)
-    _, pal_missing = _pal_bank_completeness(bank_row)
+    _, pal_missing, _pal_labels = _pal_bank_completeness(bank_row)
     subject, body = bank_details_request_email(vendor_name=master.vendor_name or entry.vendor_code, missing_fields=pal_missing)
     return VendorBankRequestPreview(to_email=master.email, cc_emails=[*ALWAYS_CC, VENDOR_MANAGEMENT_DEFAULT_CC], subject=subject, body=body)
 
@@ -1440,7 +1459,7 @@ def get_verification_reminder_preview(entry_id: uuid.UUID, db: Session = Depends
 
     master = db.query(VendorMasterEntry).filter(VendorMasterEntry.vendor_code == entry.vendor_code).first()
     bank_row, _ = _bank_rep_row(db, entry.vendor_code)
-    pal_complete, pal_missing = _pal_bank_completeness(bank_row)
+    pal_complete, pal_missing, _pal_labels = _pal_bank_completeness(bank_row)
     if not pal_complete:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -1472,7 +1491,7 @@ def send_verification_reminder(
 
     master = db.query(VendorMasterEntry).filter(VendorMasterEntry.vendor_code == entry.vendor_code).first()
     bank_row, _ = _bank_rep_row(db, entry.vendor_code)
-    pal_complete, pal_missing = _pal_bank_completeness(bank_row)
+    pal_complete, pal_missing, _pal_labels = _pal_bank_completeness(bank_row)
     if not pal_complete:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -1545,7 +1564,7 @@ def mark_verification_completed(
     # Verified Bank Fields — per the Bank Verification column's design: it's confirming what's on
     # file in PAL, so it can't be enabled until PAL itself is complete.
     bank_row, _ = _bank_rep_row(db, entry.vendor_code)
-    pal_complete, pal_missing = _pal_bank_completeness(bank_row)
+    pal_complete, pal_missing, _pal_labels = _pal_bank_completeness(bank_row)
     if not pal_complete:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

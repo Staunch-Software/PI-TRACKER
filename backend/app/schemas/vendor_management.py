@@ -100,13 +100,20 @@ class VendorTrackerEntryOut(CamelModel):
     # Count of live vendor_bank_details rows scraped from SmartPAL for this vendor (separate from
     # the manually-keyed bank_* override fields above).
     bank_details_count: int = 0
-    # Whether the vendor's representative (default, else first) SmartPAL bank row has all 6
+    # Whether the vendor's representative (default, else first) SmartPAL bank row has all 5
     # mandatory fields filled — drives the "Verification Complete" gate (see
     # api/routes/vendor_management.py's mark_verification_completed) and the Bank Details Status
     # column's own field checklist. Separate from has_mandatory_details (vendor-level
-    # email/phone/address) and from the manually-keyed bank_* fields above.
+    # email/phone/address) and from the manually-keyed bank_* fields above. IBAN is no longer one
+    # of the mandatory fields (2026-12-10) — see bank_details_in_pal_field_labels for how it still
+    # surfaces, folded into the Account Number row's label when present.
     bank_details_in_pal_complete: bool = False
     bank_details_in_pal_missing_fields: list[str] = []
+    # This vendor's exact ordered 5-label set for the Bank Details Status checklist — only the
+    # Account Number label varies ("Account Number" vs "Account Number / IBAN", see
+    # api/routes/vendor_management.py's _account_number_label), so the frontend can't use a single
+    # fixed label list anymore.
+    bank_details_in_pal_field_labels: list[str] = []
     attachments: list[VendorAttachmentSummaryOut] = []
 
 

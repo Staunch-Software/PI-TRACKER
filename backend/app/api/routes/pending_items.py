@@ -2900,21 +2900,32 @@ _VENDOR_MASTER_DETAIL_FIELDS: list[tuple[str, str]] = [
     ("phone_1", "Mobile"),
     ("address", "Address"),
 ]
+# IBAN was dropped from this mandatory set 2026-12-10 (confirmed with the user) — it's no longer
+# required for completeness, but still surfaced folded into the Account Number row's label (see
+# _vendor_account_number_label) whenever SmartPAL has it on file.
 _VENDOR_BANK_DETAIL_FIELDS: list[tuple[str, str]] = [
     ("beneficiary_name", "Beneficiary Name"),
     ("bank_name", "Bank Name"),
     ("branch_name", "Branch Name"),
     ("account_number", "Account Number"),
-    ("iban", "IBAN"),
     ("swift_code", "Swift Code"),
 ]
 
 
+def _vendor_account_number_label(bank_row: VendorBankDetail | None) -> str:
+    return "Account Number / IBAN" if bank_row and bank_row.iban else "Account Number"
+
+
+def _vendor_bank_field_label(attr: str, label: str, bank_row: VendorBankDetail | None) -> str:
+    return _vendor_account_number_label(bank_row) if attr == "account_number" else label
+
+
 def _attach_vendor_details_missing(db: Session, vendor_rows: list[VendorPaymentVendorRow]) -> None:
-    """Populates vendor_details_missing_fields on each row in place, matched by normalized vendor
-    name (same stance as _resolve_vendor_email above — smartpal_invoice_entries.vendor_name is free
-    text, not a foreign key to vendor_master_entries). A vendor with no matching master row is
-    treated as fully missing (9/9), same stance vendor_management.py takes for an untracked vendor."""
+    """Populates vendor_details_missing_fields and vendor_details_all_fields on each row in place,
+    matched by normalized vendor name (same stance as _resolve_vendor_email above —
+    smartpal_invoice_entries.vendor_name is free text, not a foreign key to vendor_master_entries).
+    A vendor with no matching master row is treated as fully missing (8/8), same stance
+    vendor_management.py takes for an untracked vendor."""
     if not vendor_rows:
         return
 
@@ -2931,18 +2942,26 @@ def _attach_vendor_details_missing(db: Session, vendor_rows: list[VendorPaymentV
             if existing is None or (row.is_default and not existing.is_default):
                 bank_rows_by_code[row.vendor_code] = row
 
-    all_labels = [label for _, label in _VENDOR_MASTER_DETAIL_FIELDS] + [label for _, label in _VENDOR_BANK_DETAIL_FIELDS]
+    master_labels = [label for _, label in _VENDOR_MASTER_DETAIL_FIELDS]
     for row in vendor_rows:
         master = masters_by_name.get(row.vendor_name.strip().casefold())
+        bank_row = bank_rows_by_code.get(master.vendor_code) if master else None
+        bank_labels = [_vendor_bank_field_label(attr, label, bank_row) for attr, label in _VENDOR_BANK_DETAIL_FIELDS]
+        all_labels = master_labels + bank_labels
+        row.vendor_details_all_fields = all_labels
+
         if not master:
             row.vendor_details_missing_fields = list(all_labels)
             continue
         missing = [label for attr, label in _VENDOR_MASTER_DETAIL_FIELDS if not getattr(master, attr)]
-        bank_row = bank_rows_by_code.get(master.vendor_code)
         if not bank_row:
-            missing.extend(label for _, label in _VENDOR_BANK_DETAIL_FIELDS)
+            missing.extend(bank_labels)
         else:
-            missing.extend(label for attr, label in _VENDOR_BANK_DETAIL_FIELDS if not getattr(bank_row, attr))
+            missing.extend(
+                _vendor_bank_field_label(attr, label, bank_row)
+                for attr, label in _VENDOR_BANK_DETAIL_FIELDS
+                if not getattr(bank_row, attr)
+            )
         row.vendor_details_missing_fields = missing
 
 

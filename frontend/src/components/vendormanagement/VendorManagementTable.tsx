@@ -10,10 +10,12 @@ const VENDOR_DETAIL_FIELDS: Array<[keyof VendorTrackerEntry, string]> = [
   ['vendorAddress', 'Address'],
 ];
 
-// The 6 fields SmartPAL's own Bank Details tab is checked against (Bank Details Status column,
+// The 5 fields SmartPAL's own Bank Details tab is checked against (Bank Details Status column,
 // via bankDetailsInPalMissingFields from the backend). There's no longer a separate manually-keyed
 // copy of these — see VendorVerificationReminderModal/git history for why that was retired.
-const BANK_FIELD_LABELS: string[] = ['Beneficiary Name', 'Bank Name', 'Branch Name', 'Account Number', 'IBAN', 'Swift Code'];
+// IBAN is no longer one of the 5 (2026-12-10) — it's folded into the Account Number row's label
+// instead (see bankDetailsInPalFieldLabels), so there's no fixed label list anymore: each entry
+// carries its own exact label set since only that one label varies per vendor.
 
 function MailIcon() {
   return (
@@ -248,7 +250,12 @@ export function VendorManagementTable({
                       </span>
                     )}
                   </div>
-                  <FieldChecklist items={BANK_FIELD_LABELS.map((label) => ({ label, present: !palMissing.includes(label) }))} />
+                  <FieldChecklist
+                    items={(entry.bankDetailsInPalFieldLabels ?? []).map((label) => ({
+                      label,
+                      present: !palMissing.includes(label),
+                    }))}
+                  />
                   {canEdit && !palComplete && (
                     <div className="vendor-action-buttons">
                       <button

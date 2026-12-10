@@ -15,7 +15,13 @@ type SortColumn =
   | 'paidAmount'
   | 'unpaidAmount'
   | 'totalAmount'
-  | 'paidPercent';
+  | 'paidPercent'
+  | 'vendorDetailsMissingCount';
+
+// The default sort every column other than Vendor Details toggles between asc/desc on; Vendor
+// Details instead cycles asc -> desc -> back to this default on a 3rd click (see
+// handleVendorDetailsSort) since "no sort" isn't otherwise representable in this asc/desc state.
+const DEFAULT_SORT: { by: SortColumn; dir: 'asc' | 'desc' } = { by: 'invoiceCount', dir: 'desc' };
 
 function ShipIcon() {
   return (
@@ -211,40 +217,30 @@ function PlainAmount({
   return <span className={`vp-ledger-num ${valueClass}`}>{formatAmount(amount, currency)}</span>;
 }
 
-// Same fixed 9-field order as VendorManagementTable.tsx's VENDOR_DETAIL_FIELDS + BANK_FIELD_LABELS.
-const VENDOR_DETAILS_ALL_FIELDS = [
-  'Email',
-  'Mobile',
-  'Address',
-  'Beneficiary Name',
-  'Bank Name',
-  'Branch Name',
-  'Account Number',
-  'IBAN',
-  'Swift Code',
-];
-const VENDOR_DETAILS_TOTAL_FIELDS = VENDOR_DETAILS_ALL_FIELDS.length;
-
-function VendorDetailsPill({ missingFields }: { missingFields: string[] }) {
+// The 8-field order ('allFields') comes per-vendor from the backend now, not a fixed constant —
+// IBAN isn't its own mandatory field anymore, it's folded into the Account Number label instead
+// (see pending_items.py's _vendor_account_number_label), so the label set varies per vendor.
+function VendorDetailsPill({ missingFields, allFields }: { missingFields: string[]; allFields: string[] }) {
   const missingSet = new Set(missingFields);
+  const total = allFields.length;
   const missingCount = missingSet.size;
-  const presentCount = VENDOR_DETAILS_TOTAL_FIELDS - missingCount;
+  const presentCount = total - missingCount;
   const complete = missingCount === 0;
   const ariaLabel = complete
-    ? 'All 9 vendor details on file'
-    : `${presentCount} of 9 vendor details on file, missing ${missingFields.join(', ')}`;
+    ? `All ${total} vendor details on file`
+    : `${presentCount} of ${total} vendor details on file, missing ${missingFields.join(', ')}`;
 
   return (
     <span className="vp-vendor-details-wrap" tabIndex={0} aria-label={ariaLabel}>
       <span className={`vp-vendor-details-pill ${complete ? 'complete' : 'missing'}`}>
-        {presentCount}/{VENDOR_DETAILS_TOTAL_FIELDS}
+        {presentCount}/{total}
       </span>
       <span className="vp-vendor-details-tooltip" role="tooltip">
         <span className={`vp-vdt-heading ${complete ? 'complete' : 'missing'}`}>
-          {complete ? 'All 9 details on file' : `${missingCount} of 9 details missing`}
+          {complete ? `All ${total} details on file` : `${missingCount} of ${total} details missing`}
         </span>
         <span className="vp-vdt-checklist">
-          {VENDOR_DETAILS_ALL_FIELDS.map((field) => {
+          {allFields.map((field) => {
             const present = !missingSet.has(field);
             return (
               <span key={field} className={`vp-vdt-row ${present ? 'is-present' : 'is-missing'}`}>
@@ -385,8 +381,8 @@ export function VendorPaymentPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [currencyFilter, setCurrencyFilter] = useState<string | null>(null);
-  const [sortBy, setSortBy] = useState<SortColumn>('invoiceCount');
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const [sortBy, setSortBy] = useState<SortColumn>(DEFAULT_SORT.by);
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>(DEFAULT_SORT.dir);
   const [exportingFleet, setExportingFleet] = useState<Fleet | 'both' | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
 
@@ -441,6 +437,10 @@ export function VendorPaymentPage() {
       }
       if (sortBy === 'paidPercent') {
         const diff = ((a.paidPercent ?? 0) - (b.paidPercent ?? 0)) * dir;
+        return diff !== 0 ? diff : a.vendorName.localeCompare(b.vendorName);
+      }
+      if (sortBy === 'vendorDetailsMissingCount') {
+        const diff = ((a.vendorDetailsMissingFields?.length ?? 0) - (b.vendorDetailsMissingFields?.length ?? 0)) * dir;
         return diff !== 0 ? diff : a.vendorName.localeCompare(b.vendorName);
       }
       const aPrimary = getPrimaryCurrencyTotal(a, currencyFilter);
@@ -536,6 +536,20 @@ export function VendorPaymentPage() {
     } else {
       setSortBy(column);
       setSortDir(column === 'vendorName' ? 'asc' : 'desc');
+    }
+  }
+
+  // Vendor Details gets its own 3-click cycle (asc -> desc -> back to the default sort) instead of
+  // the plain 2-state asc/desc toggle every other column uses, so there's a way back to "unsorted".
+  function handleVendorDetailsSort() {
+    if (sortBy !== 'vendorDetailsMissingCount') {
+      setSortBy('vendorDetailsMissingCount');
+      setSortDir('asc');
+    } else if (sortDir === 'asc') {
+      setSortDir('desc');
+    } else {
+      setSortBy(DEFAULT_SORT.by);
+      setSortDir(DEFAULT_SORT.dir);
     }
   }
 
@@ -903,6 +917,7 @@ export function VendorPaymentPage() {
               sortBy={sortBy}
               sortDir={sortDir}
               onSort={handleSort}
+              onSortVendorDetails={handleVendorDetailsSort}
               onExport={handleExportExcel}
               exportingFleet={exportingFleet}
             />
@@ -1010,6 +1025,7 @@ function DetailedTable({
   sortBy,
   sortDir,
   onSort,
+  onSortVendorDetails,
   onExport,
   exportingFleet,
 }: {
@@ -1026,6 +1042,7 @@ function DetailedTable({
   sortBy: SortColumn;
   sortDir: 'asc' | 'desc';
   onSort: (column: SortColumn) => void;
+  onSortVendorDetails: () => void;
   onExport: (targetFleet: Fleet | 'both') => void;
   exportingFleet: Fleet | 'both' | null;
 }) {
@@ -1111,9 +1128,14 @@ function DetailedTable({
                   <span>Vendor {sortIndicator('vendorName')}</span>
                 </div>
               </th>
-              <th rowSpan={2} className="vp-th-single" title="Which of the 9 standard vendor details (Email, Mobile, Address + the 6 SmartPAL Bank Details tab fields) are on file.">
+              <th
+                rowSpan={2}
+                className="vp-th-single sortable-col"
+                onClick={onSortVendorDetails}
+                title="Which of the standard vendor details (Email, Mobile, Address + the SmartPAL Bank Details tab fields) are on file. Click to sort by fewest/most missing."
+              >
                 <div className="th-content-wrap center">
-                  <span>Vendor Details</span>
+                  <span>Vendor Details {sortIndicator('vendorDetailsMissingCount')}</span>
                 </div>
               </th>
               <th rowSpan={2} className="vp-th-single sortable-col" onClick={() => onSort('invoiceCount')}>
@@ -1191,7 +1213,7 @@ function DetailedTable({
                       </div>
                     </td>
                     <td className="vp-td-spanned vp-td-vendor-details">
-                      <VendorDetailsPill missingFields={vendor.vendorDetailsMissingFields ?? []} />
+                      <VendorDetailsPill missingFields={vendor.vendorDetailsMissingFields ?? []} allFields={vendor.vendorDetailsAllFields ?? []} />
                     </td>
                     <td className="vp-td-spanned vp-td-count">
                       <span className="vp-inv-total-num">{vendor.invoiceCount}</span>
@@ -1256,7 +1278,7 @@ function DetailedTable({
                             </div>
                           </td>
                           <td rowSpan={span} className="vp-td-spanned vp-td-vendor-details">
-                            <VendorDetailsPill missingFields={vendor.vendorDetailsMissingFields ?? []} />
+                            <VendorDetailsPill missingFields={vendor.vendorDetailsMissingFields ?? []} allFields={vendor.vendorDetailsAllFields ?? []} />
                           </td>
                           <td rowSpan={span} className="vp-td-spanned vp-td-count">
                             <span className="vp-inv-total-num">{vendor.invoiceCount}</span>

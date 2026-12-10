@@ -325,6 +325,7 @@ export interface VendorPaymentVendorRow {
   primaryCurrency: string | null;
   paidPercent: number | null;
   vendorDetailsMissingFields: string[];
+  vendorDetailsAllFields: string[];
 }
 
 export interface VendorPaymentFleetTotals {
@@ -966,6 +967,7 @@ export interface VendorTrackerEntry {
   bankDetailsCount: number;
   bankDetailsInPalComplete: boolean;
   bankDetailsInPalMissingFields: string[];
+  bankDetailsInPalFieldLabels: string[];
   attachments: VendorAttachmentSummary[];
 }
 
