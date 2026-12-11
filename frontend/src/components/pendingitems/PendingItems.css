@@ -6186,6 +6186,45 @@ table.data-table.vendor-payment-table thead th.vp-th-group-total {
   box-shadow: inset 0 -2px 0 #0f4c81;
 }
 
+table.data-table.vendor-payment-table thead th.vp-th-group-usd {
+  background: #f7f5ff;
+  color: #5b21b6;
+  box-shadow: inset 0 -2px 0 #7c3aed;
+  border-left: 1px solid #e2e8f0;
+}
+
+table.data-table.vendor-payment-table thead th.vp-th-sub-usd {
+  background: #fbfaff;
+  color: #5b21b6;
+}
+
+table.data-table.vendor-payment-table td.vp-td-usd {
+  text-align: right;
+  vertical-align: middle;
+  padding-right: 18px;
+}
+
+table.data-table.vendor-payment-table td.vp-td-usd:first-of-type,
+table.data-table.vendor-payment-table td.vp-td-usd:nth-last-of-type(3) {
+  border-left: 1px solid #e2e8f0;
+}
+
+.vp-usd-partial {
+  color: #b45309;
+  font-weight: 700;
+  margin-left: 2px;
+}
+
+.vp-usd-note {
+  font-size: 11.5px;
+  color: #64748b;
+  padding: 0 4px 8px;
+}
+
+.th-dot.dot-usd {
+  background: #7c3aed;
+}
+
 table.data-table.vendor-payment-table thead th.vp-th-sub {
   padding: 8px 14px;
   font-size: 10.5px;

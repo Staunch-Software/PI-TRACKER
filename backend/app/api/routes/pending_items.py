@@ -30,6 +30,7 @@ from app.models.user import User
 from app.models.vendor_bank_detail import VendorBankDetail
 from app.models.vendor_master_entry import VendorMasterEntry
 from app.services import vessel_owners
+from app.services.fx_rates import FxSnapshot, get_fx_snapshot
 from app.services.vendor_payment_export import VendorPaymentInvoiceItem, build_vendor_payment_workbook
 from app.services.pi_reminder_mailer import send_mail, validate_recipient_emails
 from app.services.po_scraper.scraper import _EXCLUDED_CATEGORIES, _normalize_category
@@ -2812,10 +2813,33 @@ def _fetch_vendor_payment_invoices(db: Session, fleet: str) -> list[VendorPaymen
     return items
 
 
+def _usd_totals(
+    currency_totals: list[VendorPaymentCurrencyTotal],
+    fx: FxSnapshot | None,
+) -> tuple[Decimal | None, Decimal | None, Decimal | None, list[str]]:
+    """Sums per-currency paid/unpaid/total into USD. (None x3, []) when no rates are available at all;
+    currencies without a rate are skipped and named in the last element so the UI can flag the figure."""
+    if fx is None:
+        return None, None, None, []
+    paid = unpaid = Decimal("0")
+    missing: list[str] = []
+    for ct in currency_totals:
+        p = fx.to_usd(ct.paid_amount, ct.currency)
+        u = fx.to_usd(ct.unpaid_amount, ct.currency)
+        if p is None or u is None:
+            missing.append(ct.currency)
+            continue
+        paid += p
+        unpaid += u
+    q = Decimal("0.01")
+    return paid.quantize(q), unpaid.quantize(q), (paid + unpaid).quantize(q), missing
+
+
 def _aggregate_vendor_payment_summary(
     fleet: str,
     invoices: list[VendorPaymentInvoiceItem],
     search: str | None,
+    fx: FxSnapshot | None = None,
 ) -> VendorPaymentSummaryResponse:
     # (vendor_name, currency) -> [paid_amount, unpaid_amount, paid_count, unpaid_count]
     buckets: dict[tuple[str, str], list] = defaultdict(lambda: [Decimal("0"), Decimal("0"), 0, 0])
@@ -2858,6 +2882,7 @@ def _aggregate_vendor_payment_summary(
         paid_percent = None
         if primary:
             paid_percent = float(primary.paid_amount / primary.total_amount * 100) if primary.total_amount else 0.0
+        paid_usd, unpaid_usd, total_usd, usd_missing = _usd_totals(currency_totals, fx)
         vendor_rows.append(
             VendorPaymentVendorRow(
                 vendor_name=vendor_name,
@@ -2867,28 +2892,43 @@ def _aggregate_vendor_payment_summary(
                 currency_totals=currency_totals,
                 primary_currency=primary.currency if primary else None,
                 paid_percent=paid_percent,
+                paid_usd=paid_usd,
+                unpaid_usd=unpaid_usd,
+                total_usd=total_usd,
+                usd_missing_currencies=usd_missing,
             )
         )
 
     vendor_rows.sort(key=lambda v: (-v.invoice_count, v.vendor_name))
 
+    fleet_currency_list = [
+        VendorPaymentCurrencyTotal(
+            currency=currency,
+            paid_amount=paid_amt,
+            unpaid_amount=unpaid_amt,
+            total_amount=paid_amt + unpaid_amt,
+        )
+        for currency, (paid_amt, unpaid_amt) in sorted(fleet_currency_totals.items())
+    ]
+    f_paid_usd, f_unpaid_usd, f_total_usd, f_missing = _usd_totals(fleet_currency_list, fx)
     totals = VendorPaymentFleetTotals(
         vendor_count=len(vendor_rows),
         invoice_count=sum(v.invoice_count for v in vendor_rows),
         paid_invoice_count=sum(v.paid_invoice_count for v in vendor_rows),
         unpaid_invoice_count=sum(v.unpaid_invoice_count for v in vendor_rows),
-        currency_totals=[
-            VendorPaymentCurrencyTotal(
-                currency=currency,
-                paid_amount=paid_amt,
-                unpaid_amount=unpaid_amt,
-                total_amount=paid_amt + unpaid_amt,
-            )
-            for currency, (paid_amt, unpaid_amt) in sorted(fleet_currency_totals.items())
-        ],
+        currency_totals=fleet_currency_list,
+        paid_usd=f_paid_usd,
+        unpaid_usd=f_unpaid_usd,
+        total_usd=f_total_usd,
+        usd_missing_currencies=f_missing,
     )
 
-    return VendorPaymentSummaryResponse(fleet=fleet, vendors=vendor_rows, totals=totals)
+    return VendorPaymentSummaryResponse(
+        fleet=fleet,
+        vendors=vendor_rows,
+        totals=totals,
+        fx_rates_as_of=fx.as_of if fx else None,
+    )
 
 
 # Same 9-field "vendor details" definition as vendor_management.py's Vendor Details / Bank Details
@@ -2969,7 +3009,7 @@ def _compute_vendor_payment_summary(db: Session, fleet: str, search: str | None)
     """Vendor-wise paid vs unpaid invoice totals for the Vendor Payment tab (Finally Approved
     non-crew invoices, keeping amounts per currency)."""
     invoices = _fetch_vendor_payment_invoices(db, fleet)
-    summary = _aggregate_vendor_payment_summary(fleet, invoices, search)
+    summary = _aggregate_vendor_payment_summary(fleet, invoices, search, get_fx_snapshot())
     _attach_vendor_details_missing(db, summary.vendors)
     return summary
 
@@ -2992,7 +3032,7 @@ def export_vendor_payment_summary(
     currency: str | None = Query(default=None),
     sort_by: str = Query(
         default="invoiceCount",
-        pattern="^(vendorName|invoiceCount|paidInvoiceCount|unpaidInvoiceCount|paidAmount|unpaidAmount|totalAmount|paidPercent)$",
+        pattern="^(vendorName|invoiceCount|paidInvoiceCount|unpaidInvoiceCount|paidAmount|unpaidAmount|totalAmount|paidPercent|paidUsd|unpaidUsd|totalUsd)$",
     ),
     sort_dir: str = Query(default="desc", pattern="^(asc|desc)$"),
 ) -> StreamingResponse:
@@ -3000,7 +3040,8 @@ def export_vendor_payment_summary(
     along with clickable drill-down invoice detail sheets (All / Paid / Unpaid)."""
     fleets = ("amns", "other") if fleet == "both" else (fleet,)
     invoices_by_fleet = {f: _fetch_vendor_payment_invoices(db, f) for f in fleets}
-    summaries = [_aggregate_vendor_payment_summary(f, invoices_by_fleet[f], None) for f in fleets]
+    fx = get_fx_snapshot()
+    summaries = [_aggregate_vendor_payment_summary(f, invoices_by_fleet[f], None, fx) for f in fleets]
     for summary in summaries:
         _attach_vendor_details_missing(db, summary.vendors)
     workbook = build_vendor_payment_workbook(

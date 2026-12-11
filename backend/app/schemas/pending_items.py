@@ -301,6 +301,13 @@ class VendorPaymentVendorRow(CamelModel):
     # Number" vs "Account Number / IBAN", see pending_items.py's _vendor_account_number_label), so
     # the frontend can't use one fixed label list for every vendor anymore.
     vendor_details_all_fields: list[str] = []
+    # All of this vendor's currencies converted to USD at the cached live rate (see
+    # services/fx_rates.py). Null when no rate source is reachable; if only some currencies lack a
+    # rate the figures cover the convertible ones and usd_missing_currencies names the rest.
+    paid_usd: Decimal | None = None
+    unpaid_usd: Decimal | None = None
+    total_usd: Decimal | None = None
+    usd_missing_currencies: list[str] = []
 
 
 class VendorPaymentFleetTotals(CamelModel):
@@ -309,12 +316,17 @@ class VendorPaymentFleetTotals(CamelModel):
     paid_invoice_count: int = 0
     unpaid_invoice_count: int = 0
     currency_totals: list[VendorPaymentCurrencyTotal]
+    paid_usd: Decimal | None = None
+    unpaid_usd: Decimal | None = None
+    total_usd: Decimal | None = None
+    usd_missing_currencies: list[str] = []
 
 
 class VendorPaymentSummaryResponse(CamelModel):
     fleet: str  # "amns" | "other"
     vendors: list[VendorPaymentVendorRow]
     totals: VendorPaymentFleetTotals
+    fx_rates_as_of: str | None = None  # provider's rate date; null when rates are unavailable
 
 
 class SendVesselPrReviewEmailResponse(CamelModel):

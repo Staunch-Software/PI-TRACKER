@@ -16,6 +16,9 @@ type SortColumn =
   | 'unpaidAmount'
   | 'totalAmount'
   | 'paidPercent'
+  | 'paidUsd'
+  | 'unpaidUsd'
+  | 'totalUsd'
   | 'vendorDetailsMissingCount';
 
 // The default sort every column other than Vendor Details toggles between asc/desc on; Vendor
@@ -215,6 +218,36 @@ function PlainAmount({
   const valueClass =
     variant === 'paid' ? 'amount-value-invoice' : variant === 'unpaid' ? 'amount-value-negative' : 'amount-value-po';
   return <span className={`vp-ledger-num ${valueClass}`}>{formatAmount(amount, currency)}</span>;
+}
+
+// Vendor-level (all currencies) USD figure. null means no exchange-rate source was reachable;
+// `missing` lists currencies that had no rate and are therefore left out of the sum.
+function UsdAmount({
+  amount,
+  variant,
+  missing,
+}: {
+  amount: number | string | null | undefined;
+  variant: 'paid' | 'unpaid' | 'total';
+  missing?: string[];
+}) {
+  if (amount === null || amount === undefined) {
+    return <span className="amount-empty" title="Exchange rates unavailable">n/a</span>;
+  }
+  const num = parseAmount(amount);
+  const hasMissing = !!missing && missing.length > 0;
+  if (num === 0 && !hasMissing) return <span className="amount-empty">—</span>;
+  const valueClass =
+    variant === 'paid' ? 'amount-value-invoice' : variant === 'unpaid' ? 'amount-value-negative' : 'amount-value-po';
+  return (
+    <span
+      className={`vp-ledger-num ${valueClass}`}
+      title={hasMissing ? `No exchange rate for ${missing!.join(', ')} — excluded from this USD figure` : undefined}
+    >
+      {formatAmount(amount, 'USD')}
+      {hasMissing && <sup className="vp-usd-partial">*</sup>}
+    </span>
+  );
 }
 
 // The 8-field order ('allFields') comes per-vendor from the backend now, not a fixed constant —
@@ -439,6 +472,10 @@ export function VendorPaymentPage() {
         const diff = ((a.paidPercent ?? 0) - (b.paidPercent ?? 0)) * dir;
         return diff !== 0 ? diff : a.vendorName.localeCompare(b.vendorName);
       }
+      if (sortBy === 'paidUsd' || sortBy === 'unpaidUsd' || sortBy === 'totalUsd') {
+        const diff = (parseAmount(a[sortBy]) - parseAmount(b[sortBy])) * dir;
+        return diff !== 0 ? diff : a.vendorName.localeCompare(b.vendorName);
+      }
       if (sortBy === 'vendorDetailsMissingCount') {
         const diff = ((a.vendorDetailsMissingFields?.length ?? 0) - (b.vendorDetailsMissingFields?.length ?? 0)) * dir;
         return diff !== 0 ? diff : a.vendorName.localeCompare(b.vendorName);
@@ -489,6 +526,10 @@ export function VendorPaymentPage() {
         paidInvoiceCount: 0,
         unpaidInvoiceCount: 0,
         currencyTotals: [] as VendorPaymentCurrencyTotal[],
+        paidUsd: null as number | string | null | undefined,
+        unpaidUsd: null as number | string | null | undefined,
+        totalUsd: null as number | string | null | undefined,
+        usdMissingCurrencies: [] as string[],
       };
     }
     if (!isFiltered && fleetStats) {
@@ -497,6 +538,10 @@ export function VendorPaymentPage() {
         paidInvoiceCount: fleetStats.paidInvoiceCount,
         unpaidInvoiceCount: fleetStats.unpaidInvoiceCount,
         currencyTotals: data.totals.currencyTotals,
+        paidUsd: data.totals.paidUsd,
+        unpaidUsd: data.totals.unpaidUsd,
+        totalUsd: data.totals.totalUsd,
+        usdMissingCurrencies: data.totals.usdMissingCurrencies ?? [],
       };
     }
 
@@ -504,8 +549,18 @@ export function VendorPaymentPage() {
     let paidInvoiceCount = 0;
     let unpaidInvoiceCount = 0;
     const byCurrency = new Map<string, { paidCents: number; unpaidCents: number }>();
+    let paidUsdCents = 0;
+    let unpaidUsdCents = 0;
+    let anyUsd = false;
+    const usdMissing = new Set<string>();
 
     for (const v of filteredVendors) {
+      if (v.totalUsd !== null && v.totalUsd !== undefined) {
+        anyUsd = true;
+        paidUsdCents += Math.round(parseAmount(v.paidUsd) * 100);
+        unpaidUsdCents += Math.round(parseAmount(v.unpaidUsd) * 100);
+        (v.usdMissingCurrencies ?? []).forEach((c) => usdMissing.add(c));
+      }
       invoiceCount += v.invoiceCount;
       paidInvoiceCount += v.paidInvoiceCount;
       unpaidInvoiceCount += v.unpaidInvoiceCount;
@@ -527,7 +582,16 @@ export function VendorPaymentPage() {
         totalAmount: (paidCents + unpaidCents) / 100,
       }));
 
-    return { invoiceCount, paidInvoiceCount, unpaidInvoiceCount, currencyTotals };
+    return {
+      invoiceCount,
+      paidInvoiceCount,
+      unpaidInvoiceCount,
+      currencyTotals,
+      paidUsd: anyUsd ? paidUsdCents / 100 : null,
+      unpaidUsd: anyUsd ? unpaidUsdCents / 100 : null,
+      totalUsd: anyUsd ? (paidUsdCents + unpaidUsdCents) / 100 : null,
+      usdMissingCurrencies: Array.from(usdMissing).sort(),
+    };
   }, [data, isFiltered, fleetStats, filteredVendors, currencyFilter]);
 
   function handleSort(column: SortColumn) {
@@ -911,6 +975,7 @@ export function VendorPaymentPage() {
             <DetailedTable
               vendors={filteredVendors}
               totals={tableTotals}
+              fxRatesAsOf={data?.fxRatesAsOf ?? null}
               fleet={fleet}
               currencyFilter={currencyFilter}
               isFiltered={isFiltered}
@@ -1019,6 +1084,7 @@ function VendorCard({
 function DetailedTable({
   vendors,
   totals,
+  fxRatesAsOf,
   fleet,
   currencyFilter,
   isFiltered,
@@ -1035,7 +1101,12 @@ function DetailedTable({
     paidInvoiceCount: number;
     unpaidInvoiceCount: number;
     currencyTotals: VendorPaymentCurrencyTotal[];
+    paidUsd?: number | string | null;
+    unpaidUsd?: number | string | null;
+    totalUsd?: number | string | null;
+    usdMissingCurrencies?: string[];
   };
+  fxRatesAsOf: string | null;
   fleet: Fleet;
   currencyFilter: string | null;
   isFiltered: boolean;
@@ -1106,6 +1177,12 @@ function DetailedTable({
         </div>
       </div>
 
+      <div className="vp-usd-note">
+        {fxRatesAsOf
+          ? `USD columns convert every currency at live exchange rates as of ${fxRatesAsOf} (refreshed daily).`
+          : 'USD columns unavailable — exchange rates could not be fetched.'}
+      </div>
+
       <div className="vendor-payment-scroll">
         <table className="data-table vendor-payment-table">
           <colgroup>
@@ -1119,6 +1196,9 @@ function DetailedTable({
             <col style={{ width: 148 }} />
             <col style={{ width: 152 }} />
             <col style={{ width: 122 }} />
+            <col style={{ width: 140 }} />
+            <col style={{ width: 140 }} />
+            <col style={{ width: 150 }} />
           </colgroup>
           <thead>
             <tr className="vp-thead-group-row">
@@ -1167,6 +1247,12 @@ function DetailedTable({
                   Overall
                 </span>
               </th>
+              <th colSpan={3} className="vp-th-group vp-th-group-usd">
+                <span className="vp-th-group-label">
+                  <span className="th-dot dot-usd" />
+                  All Currencies (USD)
+                </span>
+              </th>
             </tr>
             <tr className="vp-thead-sub-row">
               <th className="vp-th-sub vp-th-sub-paid vp-th-sub-rule sortable-col" onClick={() => onSort('paidInvoiceCount')}>
@@ -1186,6 +1272,15 @@ function DetailedTable({
               </th>
               <th className="vp-th-sub sortable-col" onClick={() => onSort('paidPercent')}>
                 <span>% Paid {sortIndicator('paidPercent')}</span>
+              </th>
+              <th className="vp-th-sub vp-th-sub-usd vp-th-sub-num sortable-col" onClick={() => onSort('paidUsd')}>
+                <span>Paid {sortIndicator('paidUsd')}</span>
+              </th>
+              <th className="vp-th-sub vp-th-sub-usd vp-th-sub-num sortable-col" onClick={() => onSort('unpaidUsd')}>
+                <span>Unpaid {sortIndicator('unpaidUsd')}</span>
+              </th>
+              <th className="vp-th-sub vp-th-sub-usd vp-th-sub-num sortable-col" onClick={() => onSort('totalUsd')}>
+                <span>Total {sortIndicator('totalUsd')}</span>
               </th>
             </tr>
           </thead>
@@ -1241,6 +1336,9 @@ function DetailedTable({
                       <span className="amount-empty">—</span>
                     </td>
                     <td className="vp-pct-cell"><PercentBadge percent={0} /></td>
+                    <td className="vp-amount-cell vp-td-usd"><span className="amount-empty">—</span></td>
+                    <td className="vp-amount-cell vp-td-usd"><span className="amount-empty">—</span></td>
+                    <td className="vp-amount-cell vp-td-usd"><span className="amount-empty">—</span></td>
                   </tr>
                 </tbody>
               );
@@ -1316,6 +1414,19 @@ function DetailedTable({
                       <td className="vp-pct-cell">
                         <PercentBadge percent={pct} />
                       </td>
+                      {isFirst && (
+                        <>
+                          <td rowSpan={span} className="vp-td-spanned vp-amount-cell vp-td-usd">
+                            <UsdAmount amount={vendor.paidUsd} variant="paid" missing={vendor.usdMissingCurrencies} />
+                          </td>
+                          <td rowSpan={span} className="vp-td-spanned vp-amount-cell vp-td-usd">
+                            <UsdAmount amount={vendor.unpaidUsd} variant="unpaid" missing={vendor.usdMissingCurrencies} />
+                          </td>
+                          <td rowSpan={span} className="vp-td-spanned vp-amount-cell vp-td-usd">
+                            <UsdAmount amount={vendor.totalUsd} variant="total" missing={vendor.usdMissingCurrencies} />
+                          </td>
+                        </>
+                      )}
                     </tr>
                   );
                 })}
@@ -1368,6 +1479,19 @@ function DetailedTable({
                     <td className="vp-pct-cell">
                       <PercentBadge percent={pct} />
                     </td>
+                    {idx === 0 && (
+                      <>
+                        <td rowSpan={footerSpan} className="vp-tfoot-spanned vp-amount-cell vp-td-usd">
+                          <UsdAmount amount={totals.paidUsd} variant="paid" missing={totals.usdMissingCurrencies} />
+                        </td>
+                        <td rowSpan={footerSpan} className="vp-tfoot-spanned vp-amount-cell vp-td-usd">
+                          <UsdAmount amount={totals.unpaidUsd} variant="unpaid" missing={totals.usdMissingCurrencies} />
+                        </td>
+                        <td rowSpan={footerSpan} className="vp-tfoot-spanned vp-amount-cell vp-td-usd">
+                          <UsdAmount amount={totals.totalUsd} variant="total" missing={totals.usdMissingCurrencies} />
+                        </td>
+                      </>
+                    )}
                   </tr>
                 );
               })}

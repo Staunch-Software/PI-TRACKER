@@ -326,6 +326,10 @@ export interface VendorPaymentVendorRow {
   paidPercent: number | null;
   vendorDetailsMissingFields: string[];
   vendorDetailsAllFields: string[];
+  paidUsd?: number | string | null;
+  unpaidUsd?: number | string | null;
+  totalUsd?: number | string | null;
+  usdMissingCurrencies?: string[];
 }
 
 export interface VendorPaymentFleetTotals {
@@ -334,12 +338,17 @@ export interface VendorPaymentFleetTotals {
   paidInvoiceCount?: number;
   unpaidInvoiceCount?: number;
   currencyTotals: VendorPaymentCurrencyTotal[];
+  paidUsd?: number | string | null;
+  unpaidUsd?: number | string | null;
+  totalUsd?: number | string | null;
+  usdMissingCurrencies?: string[];
 }
 
 export interface VendorPaymentSummaryResponse {
   fleet: 'amns' | 'other';
   vendors: VendorPaymentVendorRow[];
   totals: VendorPaymentFleetTotals;
+  fxRatesAsOf?: string | null;
 }
 
 export interface SendPendingSummaryEmailRequest {

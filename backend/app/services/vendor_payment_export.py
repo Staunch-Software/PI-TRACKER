@@ -88,6 +88,9 @@ _LEDGER_COLUMN_WIDTHS: dict[int, float] = {
     8: 19,  # Unpaid -> Amount
     9: 20,  # Overall -> Total Amount
     10: 14,  # Overall -> % Paid
+    11: 18,  # All currencies (USD) -> Paid
+    12: 18,  # All currencies (USD) -> Unpaid
+    13: 19,  # All currencies (USD) -> Total
 }
 
 
@@ -223,6 +226,9 @@ def filter_and_sort_vendor_payment(
             filtered.sort(key=lambda v: getattr(v, attr), reverse=reverse)
         elif sort_by == "paidPercent":
             filtered.sort(key=lambda v: float(v.paid_percent or 0.0), reverse=reverse)
+        elif sort_by in ("paidUsd", "unpaidUsd", "totalUsd"):
+            usd_attr = {"paidUsd": "paid_usd", "unpaidUsd": "unpaid_usd", "totalUsd": "total_usd"}[sort_by]
+            filtered.sort(key=lambda v: getattr(v, usd_attr) or Decimal("0"), reverse=reverse)
         else:
             amt_attr = {
                 "paidAmount": "paid_amount",
@@ -261,12 +267,17 @@ def filter_and_sort_vendor_payment(
         for c, (paid_amt, unpaid_amt) in sorted(by_curr.items())
     ]
 
+    has_usd = any(v.total_usd is not None for v in filtered)
     totals = VendorPaymentFleetTotals(
         vendor_count=len(filtered),
         invoice_count=inv_cnt,
         paid_invoice_count=paid_cnt,
         unpaid_invoice_count=unpaid_cnt,
         currency_totals=curr_totals,
+        paid_usd=sum((v.paid_usd or Decimal("0") for v in filtered), Decimal("0")) if has_usd else None,
+        unpaid_usd=sum((v.unpaid_usd or Decimal("0") for v in filtered), Decimal("0")) if has_usd else None,
+        total_usd=sum((v.total_usd or Decimal("0") for v in filtered), Decimal("0")) if has_usd else None,
+        usd_missing_currencies=sorted({c for v in filtered for c in v.usd_missing_currencies}),
     )
     return filtered, totals, True
 
@@ -575,7 +586,7 @@ def _populate_vendor_payment_sheet(
     )
     curr = currency_filter.strip().upper() if currency_filter and currency_filter.strip() else None
     fleet_label = "AMNS Vessels" if summary.fleet == "amns" else "Other Vessels"
-    total_cols = 10
+    total_cols = 13
 
     ws.views.sheetView[0].showGridLines = True
     for col_idx, width in _LEDGER_COLUMN_WIDTHS.items():
@@ -589,6 +600,7 @@ def _populate_vendor_payment_sheet(
     side_hdr_unpaid = Side(style="medium", color="EF4444")
     side_hdr_overall = Side(style="medium", color="0284C7")
     side_hdr_slate = Side(style="medium", color="334155")
+    side_hdr_usd = Side(style="medium", color="7C3AED")
     side_footer_top = Side(style="medium", color="64748B")
 
     align_left = Alignment(horizontal="left", vertical="center", wrap_text=True)
@@ -624,11 +636,16 @@ def _populate_vendor_payment_sheet(
     if search and search.strip():
         filter_bits.append(f"Search: '{search.strip()}'")
     filter_summary = f"   |   {' · '.join(filter_bits)}" if filter_bits else ""
+    fx_note = (
+        f"   |   USD at live rates as of {summary.fx_rates_as_of}"
+        if summary.fx_rates_as_of
+        else "   |   USD columns unavailable (exchange rates could not be fetched)"
+    )
     drill_hint = "   |   Click any vendor, count, or amount to view invoice details" if all_sheet_name else ""
     subtitle = (
         f"Generated {generated_at}   |   Vendors: {len(vendors)}   |   "
         f"Total Inv: {totals.invoice_count}   |   Paid Inv: {totals.paid_invoice_count}   |   "
-        f"Unpaid Inv: {totals.unpaid_invoice_count}{filter_summary}{drill_hint}"
+        f"Unpaid Inv: {totals.unpaid_invoice_count}{filter_summary}{fx_note}{drill_hint}"
     )
     ws.cell(row=2, column=1, value=subtitle)
     _style_box(
@@ -670,7 +687,8 @@ def _populate_vendor_payment_sheet(
     group_specs = [
         (5, 6, "●  PAID", "047857", side_hdr_paid, side_group_sep),
         (7, 8, "●  UNPAID", "B91C1C", side_hdr_unpaid, side_group_sep),
-        (9, 10, "●  OVERALL", "0F4C81", side_hdr_overall, None),
+        (9, 10, "●  OVERALL", "0F4C81", side_hdr_overall, side_group_sep),
+        (11, 13, "●  ALL CURRENCIES (USD)", "5B21B6", side_hdr_usd, None),
     ]
     for c_start, c_end, label, bg_hex, accent_side, r_border in group_specs:
         ws.merge_cells(start_row=4, start_column=c_start, end_row=4, end_column=c_end)
@@ -691,7 +709,10 @@ def _populate_vendor_payment_sheet(
         (7, "INV. COUNT", "FEF2F2", "991B1B", align_center, side_hdr_unpaid, side_sub_rule),
         (8, "AMOUNT", "FEF2F2", "991B1B", align_right, side_hdr_unpaid, side_group_sep),
         (9, "TOTAL AMOUNT", "EFF6FF", "0F4C81", align_right, side_hdr_overall, side_sub_rule),
-        (10, "% PAID", "EFF6FF", "0F4C81", align_center, side_hdr_overall, None),
+        (10, "% PAID", "EFF6FF", "0F4C81", align_center, side_hdr_overall, side_group_sep),
+        (11, "PAID (USD)", "F5F3FF", "5B21B6", align_right, side_hdr_usd, side_sub_rule),
+        (12, "UNPAID (USD)", "F5F3FF", "5B21B6", align_right, side_hdr_usd, side_sub_rule),
+        (13, "TOTAL (USD)", "F5F3FF", "5B21B6", align_right, side_hdr_usd, None),
     ]
     for col_idx, label, bg_hex, fg_hex, al, bot_side, right_side in sub_specs:
         c = ws.cell(row=5, column=col_idx, value=label)
@@ -768,6 +789,45 @@ def _populate_vendor_payment_sheet(
                 _set_link(cell, link_sheet, link_coord, font=font)
         cell.border = Border(bottom=bot_side, right=right_side or Side(style=None))
 
+    def _write_usd_cells(
+        r_start: int,
+        r_end: int,
+        paid: Decimal | None,
+        unpaid: Decimal | None,
+        total: Decimal | None,
+        missing: list[str],
+        bg: PatternFill,
+        bot_side: Side,
+        top_side: Side | None,
+    ) -> None:
+        """Writes the 3 merged All-Currencies-USD cells (cols 11-13) for a vendor or footer block."""
+        for col_idx, amt, fnt in (
+            (11, paid, font_paid_amt),
+            (12, unpaid, font_unpaid_amt),
+            (13, total, font_total_amt),
+        ):
+            cell = ws.cell(row=r_start, column=col_idx)
+            if amt is None:
+                cell.value = "n/a"
+                cell.font = font_zero_muted
+            elif float(amt) == 0:
+                cell.value = "—"
+                cell.font = font_zero_muted
+            else:
+                cell.value = float(amt)
+                cell.font = fnt
+                cell.number_format = "#,##0.00"
+            if missing and col_idx == 13 and amt is not None:
+                cell.comment = Comment(f"No exchange rate for: {', '.join(missing)} (excluded)", "PI Tracker")
+            _style_box(
+                ws, col_idx, r_start, col_idx, r_end,
+                fill=bg,
+                alignment=align_right,
+                top=top_side,
+                bottom=bot_side,
+                right=side_sub_rule if col_idx < 13 else None,
+            )
+
     if not vendors:
         ws.merge_cells(start_row=curr_row, start_column=1, end_row=curr_row, end_column=total_cols)
         ws.row_dimensions[curr_row].height = 28
@@ -803,6 +863,8 @@ def _populate_vendor_payment_sheet(
                 ws.merge_cells(start_row=start_r, start_column=3, end_row=end_r, end_column=3)
                 ws.merge_cells(start_row=start_r, start_column=5, end_row=end_r, end_column=5)
                 ws.merge_cells(start_row=start_r, start_column=7, end_row=end_r, end_column=7)
+                for usd_col in (11, 12, 13):
+                    ws.merge_cells(start_row=start_r, start_column=usd_col, end_row=end_r, end_column=usd_col)
 
             all_coord = _target_coord(v_name, None, all_cmap, all_vmap)
             paid_coord = _target_coord(v_name, None, paid_cmap, paid_vmap)
@@ -930,6 +992,8 @@ def _populate_vendor_payment_sheet(
                     c_pct.alignment = align_center
                     c_pct.border = Border(bottom=bot)
 
+            _write_usd_cells(start_r, end_r, vendor.paid_usd, vendor.unpaid_usd, vendor.total_usd,
+                             vendor.usd_missing_currencies, group_bg, side_vendor_bottom, None)
             curr_row = end_r + 1
 
     # ── Footer Totals Block (Grand Total / Filtered Total) ──
@@ -950,6 +1014,8 @@ def _populate_vendor_payment_sheet(
             ws.merge_cells(start_row=f_start, start_column=3, end_row=f_end, end_column=3)
             ws.merge_cells(start_row=f_start, start_column=5, end_row=f_end, end_column=5)
             ws.merge_cells(start_row=f_start, start_column=7, end_row=f_end, end_column=7)
+            for usd_col in (11, 12, 13):
+                ws.merge_cells(start_row=f_start, start_column=usd_col, end_row=f_end, end_column=usd_col)
 
         ws.cell(row=f_start, column=1, value="FILTERED TOTAL" if is_filtered else "GRAND TOTAL")
         _style_box(
@@ -1044,6 +1110,13 @@ def _populate_vendor_payment_sheet(
             c_pct.font = pct_font
             c_pct.alignment = align_center
             c_pct.border = Border(top=top_b, bottom=bot_b)
+
+        _write_usd_cells(
+            f_start, f_end, totals.paid_usd, totals.unpaid_usd, totals.total_usd,
+            totals.usd_missing_currencies, fill_footer, side_footer_bottom, side_footer_top,
+        )
+        for usd_col in (11, 12, 13):
+            ws.cell(row=f_start, column=usd_col).font = Font(name="Calibri", size=10.5, bold=True, color="FF5B21B6")
 
     ws.freeze_panes = "A6"
     ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE
