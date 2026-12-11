@@ -83,14 +83,14 @@ _LEDGER_COLUMN_WIDTHS: dict[int, float] = {
     3: 12,  # Invoices
     4: 12,  # Currency
     5: 13,  # Paid -> Inv. Count
-    6: 19,  # Paid -> Amount
-    7: 13,  # Unpaid -> Inv. Count
-    8: 19,  # Unpaid -> Amount
-    9: 20,  # Overall -> Total Amount
-    10: 14,  # Overall -> % Paid
-    11: 18,  # All currencies (USD) -> Paid
-    12: 18,  # All currencies (USD) -> Unpaid
-    13: 19,  # All currencies (USD) -> Total
+    6: 19,  # Paid -> Amount (base currency)
+    7: 18,  # Paid -> Amount (USD, all currencies)
+    8: 13,  # Unpaid -> Inv. Count
+    9: 19,  # Unpaid -> Amount (base currency)
+    10: 18,  # Unpaid -> Amount (USD)
+    11: 20,  # Overall -> Total Amount (base currency)
+    12: 19,  # Overall -> Total Amount (USD)
+    13: 14,  # Overall -> % Paid
 }
 
 
@@ -685,10 +685,9 @@ def _populate_vendor_payment_sheet(
         )
 
     group_specs = [
-        (5, 6, "●  PAID", "047857", side_hdr_paid, side_group_sep),
-        (7, 8, "●  UNPAID", "B91C1C", side_hdr_unpaid, side_group_sep),
-        (9, 10, "●  OVERALL", "0F4C81", side_hdr_overall, side_group_sep),
-        (11, 13, "●  ALL CURRENCIES (USD)", "5B21B6", side_hdr_usd, None),
+        (5, 7, "●  PAID", "047857", side_hdr_paid, side_group_sep),
+        (8, 10, "●  UNPAID", "B91C1C", side_hdr_unpaid, side_group_sep),
+        (11, 13, "●  OVERALL", "0F4C81", side_hdr_overall, None),
     ]
     for c_start, c_end, label, bg_hex, accent_side, r_border in group_specs:
         ws.merge_cells(start_row=4, start_column=c_start, end_row=4, end_column=c_end)
@@ -705,14 +704,14 @@ def _populate_vendor_payment_sheet(
 
     sub_specs = [
         (5, "INV. COUNT", "ECFDF5", "065F46", align_center, side_hdr_paid, side_sub_rule),
-        (6, "AMOUNT", "ECFDF5", "065F46", align_right, side_hdr_paid, side_group_sep),
-        (7, "INV. COUNT", "FEF2F2", "991B1B", align_center, side_hdr_unpaid, side_sub_rule),
-        (8, "AMOUNT", "FEF2F2", "991B1B", align_right, side_hdr_unpaid, side_group_sep),
-        (9, "TOTAL AMOUNT", "EFF6FF", "0F4C81", align_right, side_hdr_overall, side_sub_rule),
-        (10, "% PAID", "EFF6FF", "0F4C81", align_center, side_hdr_overall, side_group_sep),
-        (11, "PAID (USD)", "F5F3FF", "5B21B6", align_right, side_hdr_usd, side_sub_rule),
-        (12, "UNPAID (USD)", "F5F3FF", "5B21B6", align_right, side_hdr_usd, side_sub_rule),
-        (13, "TOTAL (USD)", "F5F3FF", "5B21B6", align_right, side_hdr_usd, None),
+        (6, "AMOUNT (BASE CCY)", "ECFDF5", "065F46", align_right, side_hdr_paid, side_sub_rule),
+        (7, "AMOUNT (USD)", "ECFDF5", "065F46", align_right, side_hdr_paid, side_group_sep),
+        (8, "INV. COUNT", "FEF2F2", "991B1B", align_center, side_hdr_unpaid, side_sub_rule),
+        (9, "AMOUNT (BASE CCY)", "FEF2F2", "991B1B", align_right, side_hdr_unpaid, side_sub_rule),
+        (10, "AMOUNT (USD)", "FEF2F2", "991B1B", align_right, side_hdr_unpaid, side_group_sep),
+        (11, "TOTAL (BASE CCY)", "EFF6FF", "0F4C81", align_right, side_hdr_overall, side_sub_rule),
+        (12, "TOTAL (USD)", "EFF6FF", "0F4C81", align_right, side_hdr_overall, side_sub_rule),
+        (13, "% PAID", "EFF6FF", "0F4C81", align_center, side_hdr_overall, None),
     ]
     for col_idx, label, bg_hex, fg_hex, al, bot_side, right_side in sub_specs:
         c = ws.cell(row=5, column=col_idx, value=label)
@@ -789,44 +788,40 @@ def _populate_vendor_payment_sheet(
                 _set_link(cell, link_sheet, link_coord, font=font)
         cell.border = Border(bottom=bot_side, right=right_side or Side(style=None))
 
-    def _write_usd_cells(
+    def _write_usd_cell(
         r_start: int,
         r_end: int,
-        paid: Decimal | None,
-        unpaid: Decimal | None,
-        total: Decimal | None,
+        col_idx: int,
+        amt: Decimal | None,
+        fnt: Font,
         missing: list[str],
         bg: PatternFill,
         bot_side: Side,
         top_side: Side | None,
+        right_side: Side | None,
     ) -> None:
-        """Writes the 3 merged All-Currencies-USD cells (cols 11-13) for a vendor or footer block."""
-        for col_idx, amt, fnt in (
-            (11, paid, font_paid_amt),
-            (12, unpaid, font_unpaid_amt),
-            (13, total, font_total_amt),
-        ):
-            cell = ws.cell(row=r_start, column=col_idx)
-            if amt is None:
-                cell.value = "n/a"
-                cell.font = font_zero_muted
-            elif float(amt) == 0:
-                cell.value = "—"
-                cell.font = font_zero_muted
-            else:
-                cell.value = float(amt)
-                cell.font = fnt
-                cell.number_format = "#,##0.00"
-            if missing and col_idx == 13 and amt is not None:
-                cell.comment = Comment(f"No exchange rate for: {', '.join(missing)} (excluded)", "PI Tracker")
-            _style_box(
-                ws, col_idx, r_start, col_idx, r_end,
-                fill=bg,
-                alignment=align_right,
-                top=top_side,
-                bottom=bot_side,
-                right=side_sub_rule if col_idx < 13 else None,
-            )
+        """Writes one merged vendor-level (all currencies) USD cell."""
+        cell = ws.cell(row=r_start, column=col_idx)
+        if amt is None:
+            cell.value = "n/a"
+            cell.font = font_zero_muted
+        elif float(amt) == 0:
+            cell.value = "—"
+            cell.font = font_zero_muted
+        else:
+            cell.value = float(amt)
+            cell.font = fnt
+            cell.number_format = "#,##0.00"
+        if missing and amt is not None:
+            cell.comment = Comment(f"No exchange rate for: {', '.join(missing)} (excluded)", "PI Tracker")
+        _style_box(
+            ws, col_idx, r_start, col_idx, r_end,
+            fill=bg,
+            alignment=align_right,
+            top=top_side,
+            bottom=bot_side,
+            right=right_side,
+        )
 
     if not vendors:
         ws.merge_cells(start_row=curr_row, start_column=1, end_row=curr_row, end_column=total_cols)
@@ -862,8 +857,8 @@ def _populate_vendor_payment_sheet(
                 ws.merge_cells(start_row=start_r, start_column=2, end_row=end_r, end_column=2)
                 ws.merge_cells(start_row=start_r, start_column=3, end_row=end_r, end_column=3)
                 ws.merge_cells(start_row=start_r, start_column=5, end_row=end_r, end_column=5)
-                ws.merge_cells(start_row=start_r, start_column=7, end_row=end_r, end_column=7)
-                for usd_col in (11, 12, 13):
+                ws.merge_cells(start_row=start_r, start_column=8, end_row=end_r, end_column=8)
+                for usd_col in (7, 10, 12):
                     ws.merge_cells(start_row=start_r, start_column=usd_col, end_row=end_r, end_column=usd_col)
 
             all_coord = _target_coord(v_name, None, all_cmap, all_vmap)
@@ -924,10 +919,10 @@ def _populate_vendor_payment_sheet(
             if vendor.paid_invoice_count > 0 and paid_sheet_name and paid_coord:
                 _set_link(c_paid_cnt, paid_sheet_name, paid_coord, font=font_paid_badge)
 
-            c_unpaid_cnt = ws.cell(row=start_r, column=7, value=vendor.unpaid_invoice_count)
+            c_unpaid_cnt = ws.cell(row=start_r, column=8, value=vendor.unpaid_invoice_count)
             c_unpaid_cnt.number_format = "#,##0"
             _style_box(
-                ws, 7, start_r, 7, end_r,
+                ws, 8, start_r, 8, end_r,
                 fill=fill_unpaid_badge if vendor.unpaid_invoice_count > 0 else group_bg,
                 font=font_unpaid_badge if vendor.unpaid_invoice_count > 0 else font_zero_muted,
                 alignment=align_center,
@@ -945,10 +940,10 @@ def _populate_vendor_payment_sheet(
                 c_curr.font = font_zero_muted
                 c_curr.alignment = align_center
                 c_curr.border = Border(bottom=bot, right=side_group_sep)
-                _write_amount_cell(r, 6, Decimal("0"), font_paid_amt, group_bg, side_group_sep, bot)
-                _write_amount_cell(r, 8, Decimal("0"), font_unpaid_amt, group_bg, side_group_sep, bot)
-                _write_amount_cell(r, 9, Decimal("0"), font_total_amt, group_bg, side_sub_rule, bot)
-                c_pct = ws.cell(row=r, column=10, value=0)
+                _write_amount_cell(r, 6, Decimal("0"), font_paid_amt, group_bg, side_sub_rule, bot)
+                _write_amount_cell(r, 9, Decimal("0"), font_unpaid_amt, group_bg, side_sub_rule, bot)
+                _write_amount_cell(r, 11, Decimal("0"), font_total_amt, group_bg, side_sub_rule, bot)
+                c_pct = ws.cell(row=r, column=13, value=0)
                 c_pct.number_format = "0%"
                 c_pct.fill = fill_pct_none
                 c_pct.font = font_pct_none
@@ -971,29 +966,36 @@ def _populate_vendor_payment_sheet(
                     a_coord = _target_coord(v_name, ct.currency, all_cmap, all_vmap)
 
                     _write_amount_cell(
-                        r, 6, ct.paid_amount, font_paid_amt, group_bg, side_group_sep, bot,
+                        r, 6, ct.paid_amount, font_paid_amt, group_bg, side_sub_rule, bot,
                         link_sheet=paid_sheet_name, link_coord=p_coord,
                     )
                     _write_amount_cell(
-                        r, 8, ct.unpaid_amount, font_unpaid_amt, group_bg, side_group_sep, bot,
+                        r, 9, ct.unpaid_amount, font_unpaid_amt, group_bg, side_sub_rule, bot,
                         link_sheet=unpaid_sheet_name, link_coord=u_coord,
                     )
                     _write_amount_cell(
-                        r, 9, ct.total_amount, font_total_amt, group_bg, side_sub_rule, bot,
+                        r, 11, ct.total_amount, font_total_amt, group_bg, side_sub_rule, bot,
                         link_sheet=all_sheet_name, link_coord=a_coord,
                     )
 
                     pct_int = round(float(ct.paid_amount / ct.total_amount * 100)) if ct.total_amount else 0
                     pct_fill, pct_font = _pct_style(pct_int)
-                    c_pct = ws.cell(row=r, column=10, value=pct_int / 100.0)
+                    c_pct = ws.cell(row=r, column=13, value=pct_int / 100.0)
                     c_pct.number_format = "0%"
                     c_pct.fill = pct_fill
                     c_pct.font = pct_font
                     c_pct.alignment = align_center
                     c_pct.border = Border(bottom=bot)
 
-            _write_usd_cells(start_r, end_r, vendor.paid_usd, vendor.unpaid_usd, vendor.total_usd,
-                             vendor.usd_missing_currencies, group_bg, side_vendor_bottom, None)
+            for usd_col, usd_amt, usd_font, usd_right in (
+                (7, vendor.paid_usd, font_paid_amt, side_group_sep),
+                (10, vendor.unpaid_usd, font_unpaid_amt, side_group_sep),
+                (12, vendor.total_usd, font_total_amt, side_sub_rule),
+            ):
+                _write_usd_cell(
+                    start_r, end_r, usd_col, usd_amt, usd_font, vendor.usd_missing_currencies,
+                    group_bg, side_vendor_bottom, None, usd_right,
+                )
             curr_row = end_r + 1
 
     # ── Footer Totals Block (Grand Total / Filtered Total) ──
@@ -1013,8 +1015,8 @@ def _populate_vendor_payment_sheet(
         if footer_span > 1:
             ws.merge_cells(start_row=f_start, start_column=3, end_row=f_end, end_column=3)
             ws.merge_cells(start_row=f_start, start_column=5, end_row=f_end, end_column=5)
-            ws.merge_cells(start_row=f_start, start_column=7, end_row=f_end, end_column=7)
-            for usd_col in (11, 12, 13):
+            ws.merge_cells(start_row=f_start, start_column=8, end_row=f_end, end_column=8)
+            for usd_col in (7, 10, 12):
                 ws.merge_cells(start_row=f_start, start_column=usd_col, end_row=f_end, end_column=usd_col)
 
         ws.cell(row=f_start, column=1, value="FILTERED TOTAL" if is_filtered else "GRAND TOTAL")
@@ -1056,10 +1058,10 @@ def _populate_vendor_payment_sheet(
         if totals.paid_invoice_count > 0 and paid_sheet_name:
             _set_link(f_paid_cnt, paid_sheet_name, "A1", font=font_paid_badge)
 
-        f_unpaid_cnt = ws.cell(row=f_start, column=7, value=totals.unpaid_invoice_count)
+        f_unpaid_cnt = ws.cell(row=f_start, column=8, value=totals.unpaid_invoice_count)
         f_unpaid_cnt.number_format = "#,##0"
         _style_box(
-            ws, 7, f_start, 7, f_end,
+            ws, 8, f_start, 8, f_end,
             fill=fill_unpaid_badge,
             font=font_unpaid_badge,
             alignment=align_center,
@@ -1083,9 +1085,9 @@ def _populate_vendor_payment_sheet(
             c_curr.border = Border(top=top_b, bottom=bot_b, right=side_group_sep)
 
             for col_idx, amt, amt_font, r_side, l_sheet in (
-                (6, ct.paid_amount, font_paid_amt, side_group_sep, paid_sheet_name),
-                (8, ct.unpaid_amount, font_unpaid_amt, side_group_sep, unpaid_sheet_name),
-                (9, ct.total_amount, font_total_amt, side_sub_rule, all_sheet_name),
+                (6, ct.paid_amount, font_paid_amt, side_sub_rule, paid_sheet_name),
+                (9, ct.unpaid_amount, font_unpaid_amt, side_sub_rule, unpaid_sheet_name),
+                (11, ct.total_amount, font_total_amt, side_sub_rule, all_sheet_name),
             ):
                 val = float(amt or 0)
                 c = ws.cell(row=r, column=col_idx)
@@ -1104,19 +1106,23 @@ def _populate_vendor_payment_sheet(
 
             pct_int = round(float(ct.paid_amount / ct.total_amount * 100)) if ct.total_amount else 0
             pct_fill, pct_font = _pct_style(pct_int)
-            c_pct = ws.cell(row=r, column=10, value=pct_int / 100.0)
+            c_pct = ws.cell(row=r, column=13, value=pct_int / 100.0)
             c_pct.number_format = "0%"
             c_pct.fill = pct_fill
             c_pct.font = pct_font
             c_pct.alignment = align_center
             c_pct.border = Border(top=top_b, bottom=bot_b)
 
-        _write_usd_cells(
-            f_start, f_end, totals.paid_usd, totals.unpaid_usd, totals.total_usd,
-            totals.usd_missing_currencies, fill_footer, side_footer_bottom, side_footer_top,
-        )
-        for usd_col in (11, 12, 13):
-            ws.cell(row=f_start, column=usd_col).font = Font(name="Calibri", size=10.5, bold=True, color="FF5B21B6")
+        for usd_col, usd_amt, usd_right in (
+            (7, totals.paid_usd, side_group_sep),
+            (10, totals.unpaid_usd, side_group_sep),
+            (12, totals.total_usd, side_sub_rule),
+        ):
+            _write_usd_cell(
+                f_start, f_end, usd_col, usd_amt,
+                Font(name="Calibri", size=10.5, bold=True, color="FF0F172A"),
+                totals.usd_missing_currencies, fill_footer, side_footer_bottom, side_footer_top, usd_right,
+            )
 
     ws.freeze_panes = "A6"
     ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE

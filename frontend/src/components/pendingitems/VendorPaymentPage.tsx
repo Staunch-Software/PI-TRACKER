@@ -1192,13 +1192,13 @@ function DetailedTable({
             <col style={{ width: 88 }} />
             <col style={{ width: 92 }} />
             <col style={{ width: 148 }} />
+            <col style={{ width: 140 }} />
             <col style={{ width: 92 }} />
             <col style={{ width: 148 }} />
+            <col style={{ width: 140 }} />
             <col style={{ width: 152 }} />
-            <col style={{ width: 122 }} />
-            <col style={{ width: 140 }} />
-            <col style={{ width: 140 }} />
             <col style={{ width: 150 }} />
+            <col style={{ width: 122 }} />
           </colgroup>
           <thead>
             <tr className="vp-thead-group-row">
@@ -1229,28 +1229,22 @@ function DetailedTable({
                   <span>Currency</span>
                 </div>
               </th>
-              <th colSpan={2} className="vp-th-group vp-th-group-paid vp-th-group-end">
+              <th colSpan={3} className="vp-th-group vp-th-group-paid vp-th-group-end">
                 <span className="vp-th-group-label">
                   <span className="th-dot dot-paid" />
                   Paid
                 </span>
               </th>
-              <th colSpan={2} className="vp-th-group vp-th-group-unpaid vp-th-group-end">
+              <th colSpan={3} className="vp-th-group vp-th-group-unpaid vp-th-group-end">
                 <span className="vp-th-group-label">
                   <span className="th-dot dot-unpaid" />
                   Unpaid
                 </span>
               </th>
-              <th colSpan={2} className="vp-th-group vp-th-group-total">
+              <th colSpan={3} className="vp-th-group vp-th-group-total">
                 <span className="vp-th-group-label">
                   <span className="th-dot dot-pr" />
                   Overall
-                </span>
-              </th>
-              <th colSpan={3} className="vp-th-group vp-th-group-usd">
-                <span className="vp-th-group-label">
-                  <span className="th-dot dot-usd" />
-                  All Currencies (USD)
                 </span>
               </th>
             </tr>
@@ -1258,29 +1252,29 @@ function DetailedTable({
               <th className="vp-th-sub vp-th-sub-paid vp-th-sub-rule sortable-col" onClick={() => onSort('paidInvoiceCount')}>
                 <span>Inv. Count {sortIndicator('paidInvoiceCount')}</span>
               </th>
-              <th className="vp-th-sub vp-th-sub-paid vp-th-sub-num vp-th-group-end sortable-col" onClick={() => onSort('paidAmount')}>
-                <span>Amount {sortIndicator('paidAmount')}</span>
+              <th className="vp-th-sub vp-th-sub-paid vp-th-sub-num vp-th-sub-rule sortable-col" onClick={() => onSort('paidAmount')}>
+                <span>Amount (Base) {sortIndicator('paidAmount')}</span>
+              </th>
+              <th className="vp-th-sub vp-th-sub-paid vp-th-sub-num vp-th-group-end sortable-col" onClick={() => onSort('paidUsd')}>
+                <span>Amount (USD) {sortIndicator('paidUsd')}</span>
               </th>
               <th className="vp-th-sub vp-th-sub-unpaid vp-th-sub-rule sortable-col" onClick={() => onSort('unpaidInvoiceCount')}>
                 <span>Inv. Count {sortIndicator('unpaidInvoiceCount')}</span>
               </th>
-              <th className="vp-th-sub vp-th-sub-unpaid vp-th-sub-num vp-th-group-end sortable-col" onClick={() => onSort('unpaidAmount')}>
-                <span>Amount {sortIndicator('unpaidAmount')}</span>
+              <th className="vp-th-sub vp-th-sub-unpaid vp-th-sub-num vp-th-sub-rule sortable-col" onClick={() => onSort('unpaidAmount')}>
+                <span>Amount (Base) {sortIndicator('unpaidAmount')}</span>
               </th>
-              <th className="vp-th-sub vp-th-sub-num sortable-col" onClick={() => onSort('totalAmount')}>
-                <span>Total Amount {sortIndicator('totalAmount')}</span>
+              <th className="vp-th-sub vp-th-sub-unpaid vp-th-sub-num vp-th-group-end sortable-col" onClick={() => onSort('unpaidUsd')}>
+                <span>Amount (USD) {sortIndicator('unpaidUsd')}</span>
+              </th>
+              <th className="vp-th-sub vp-th-sub-num vp-th-sub-rule sortable-col" onClick={() => onSort('totalAmount')}>
+                <span>Total (Base) {sortIndicator('totalAmount')}</span>
+              </th>
+              <th className="vp-th-sub vp-th-sub-num vp-th-sub-rule sortable-col" onClick={() => onSort('totalUsd')}>
+                <span>Total (USD) {sortIndicator('totalUsd')}</span>
               </th>
               <th className="vp-th-sub sortable-col" onClick={() => onSort('paidPercent')}>
                 <span>% Paid {sortIndicator('paidPercent')}</span>
-              </th>
-              <th className="vp-th-sub vp-th-sub-usd vp-th-sub-num sortable-col" onClick={() => onSort('paidUsd')}>
-                <span>Paid {sortIndicator('paidUsd')}</span>
-              </th>
-              <th className="vp-th-sub vp-th-sub-usd vp-th-sub-num sortable-col" onClick={() => onSort('unpaidUsd')}>
-                <span>Unpaid {sortIndicator('unpaidUsd')}</span>
-              </th>
-              <th className="vp-th-sub vp-th-sub-usd vp-th-sub-num sortable-col" onClick={() => onSort('totalUsd')}>
-                <span>Total {sortIndicator('totalUsd')}</span>
               </th>
             </tr>
           </thead>
@@ -1321,24 +1315,18 @@ function DetailedTable({
                         {vendor.paidInvoiceCount}
                       </span>
                     </td>
-                    <td className="vp-amount-cell vp-td-group-end">
-                      <span className="amount-empty">—</span>
-                    </td>
+                    <td className="vp-amount-cell"><span className="amount-empty">—</span></td>
+                    <td className="vp-amount-cell vp-td-usd vp-td-group-end"><span className="amount-empty">—</span></td>
                     <td className="vp-td-spanned vp-td-count vp-td-count-rule">
                       <span className={`vp-inv-badge ${vendor.unpaidInvoiceCount > 0 ? 'unpaid' : 'zero'}`}>
                         {vendor.unpaidInvoiceCount}
                       </span>
                     </td>
-                    <td className="vp-amount-cell vp-td-group-end">
-                      <span className="amount-empty">—</span>
-                    </td>
-                    <td className="vp-amount-cell">
-                      <span className="amount-empty">—</span>
-                    </td>
+                    <td className="vp-amount-cell"><span className="amount-empty">—</span></td>
+                    <td className="vp-amount-cell vp-td-usd vp-td-group-end"><span className="amount-empty">—</span></td>
+                    <td className="vp-amount-cell"><span className="amount-empty">—</span></td>
+                    <td className="vp-amount-cell vp-td-usd"><span className="amount-empty">—</span></td>
                     <td className="vp-pct-cell"><PercentBadge percent={0} /></td>
-                    <td className="vp-amount-cell vp-td-usd"><span className="amount-empty">—</span></td>
-                    <td className="vp-amount-cell vp-td-usd"><span className="amount-empty">—</span></td>
-                    <td className="vp-amount-cell vp-td-usd"><span className="amount-empty">—</span></td>
                   </tr>
                 </tbody>
               );
@@ -1395,9 +1383,14 @@ function DetailedTable({
                           </span>
                         </td>
                       )}
-                      <td className="vp-amount-cell vp-td-group-end">
+                      <td className="vp-amount-cell">
                         <PlainAmount currency={ct.currency} amount={ct.paidAmount} variant="paid" />
                       </td>
+                      {isFirst && (
+                        <td rowSpan={span} className="vp-td-spanned vp-amount-cell vp-td-usd vp-td-group-end">
+                          <UsdAmount amount={vendor.paidUsd} variant="paid" missing={vendor.usdMissingCurrencies} />
+                        </td>
+                      )}
                       {isFirst && (
                         <td rowSpan={span} className="vp-td-spanned vp-td-count vp-td-count-rule">
                           <span className={`vp-inv-badge ${vendor.unpaidInvoiceCount > 0 ? 'unpaid' : 'zero'}`}>
@@ -1405,28 +1398,25 @@ function DetailedTable({
                           </span>
                         </td>
                       )}
-                      <td className="vp-amount-cell vp-td-group-end">
+                      <td className="vp-amount-cell">
                         <PlainAmount currency={ct.currency} amount={ct.unpaidAmount} variant="unpaid" />
                       </td>
+                      {isFirst && (
+                        <td rowSpan={span} className="vp-td-spanned vp-amount-cell vp-td-usd vp-td-group-end">
+                          <UsdAmount amount={vendor.unpaidUsd} variant="unpaid" missing={vendor.usdMissingCurrencies} />
+                        </td>
+                      )}
                       <td className="vp-amount-cell">
                         <PlainAmount currency={ct.currency} amount={ct.totalAmount} variant="total" />
                       </td>
+                      {isFirst && (
+                        <td rowSpan={span} className="vp-td-spanned vp-amount-cell vp-td-usd">
+                          <UsdAmount amount={vendor.totalUsd} variant="total" missing={vendor.usdMissingCurrencies} />
+                        </td>
+                      )}
                       <td className="vp-pct-cell">
                         <PercentBadge percent={pct} />
                       </td>
-                      {isFirst && (
-                        <>
-                          <td rowSpan={span} className="vp-td-spanned vp-amount-cell vp-td-usd">
-                            <UsdAmount amount={vendor.paidUsd} variant="paid" missing={vendor.usdMissingCurrencies} />
-                          </td>
-                          <td rowSpan={span} className="vp-td-spanned vp-amount-cell vp-td-usd">
-                            <UsdAmount amount={vendor.unpaidUsd} variant="unpaid" missing={vendor.usdMissingCurrencies} />
-                          </td>
-                          <td rowSpan={span} className="vp-td-spanned vp-amount-cell vp-td-usd">
-                            <UsdAmount amount={vendor.totalUsd} variant="total" missing={vendor.usdMissingCurrencies} />
-                          </td>
-                        </>
-                      )}
                     </tr>
                   );
                 })}
@@ -1462,36 +1452,38 @@ function DetailedTable({
                         <span className="vp-inv-badge paid">{totals.paidInvoiceCount}</span>
                       </td>
                     )}
-                    <td className="vp-amount-cell vp-td-group-end">
+                    <td className="vp-amount-cell">
                       <PlainAmount currency={ct.currency} amount={ct.paidAmount} variant="paid" />
                     </td>
+                    {idx === 0 && (
+                      <td rowSpan={footerSpan} className="vp-tfoot-spanned vp-amount-cell vp-td-usd vp-td-group-end">
+                        <UsdAmount amount={totals.paidUsd} variant="paid" missing={totals.usdMissingCurrencies} />
+                      </td>
+                    )}
                     {idx === 0 && (
                       <td rowSpan={footerSpan} className="vp-tfoot-spanned vp-tfoot-count vp-td-count-rule">
                         <span className="vp-inv-badge unpaid">{totals.unpaidInvoiceCount}</span>
                       </td>
                     )}
-                    <td className="vp-amount-cell vp-td-group-end">
+                    <td className="vp-amount-cell">
                       <PlainAmount currency={ct.currency} amount={ct.unpaidAmount} variant="unpaid" />
                     </td>
+                    {idx === 0 && (
+                      <td rowSpan={footerSpan} className="vp-tfoot-spanned vp-amount-cell vp-td-usd vp-td-group-end">
+                        <UsdAmount amount={totals.unpaidUsd} variant="unpaid" missing={totals.usdMissingCurrencies} />
+                      </td>
+                    )}
                     <td className="vp-amount-cell">
                       <PlainAmount currency={ct.currency} amount={ct.totalAmount} variant="total" />
                     </td>
+                    {idx === 0 && (
+                      <td rowSpan={footerSpan} className="vp-tfoot-spanned vp-amount-cell vp-td-usd">
+                        <UsdAmount amount={totals.totalUsd} variant="total" missing={totals.usdMissingCurrencies} />
+                      </td>
+                    )}
                     <td className="vp-pct-cell">
                       <PercentBadge percent={pct} />
                     </td>
-                    {idx === 0 && (
-                      <>
-                        <td rowSpan={footerSpan} className="vp-tfoot-spanned vp-amount-cell vp-td-usd">
-                          <UsdAmount amount={totals.paidUsd} variant="paid" missing={totals.usdMissingCurrencies} />
-                        </td>
-                        <td rowSpan={footerSpan} className="vp-tfoot-spanned vp-amount-cell vp-td-usd">
-                          <UsdAmount amount={totals.unpaidUsd} variant="unpaid" missing={totals.usdMissingCurrencies} />
-                        </td>
-                        <td rowSpan={footerSpan} className="vp-tfoot-spanned vp-amount-cell vp-td-usd">
-                          <UsdAmount amount={totals.totalUsd} variant="total" missing={totals.usdMissingCurrencies} />
-                        </td>
-                      </>
-                    )}
                   </tr>
                 );
               })}

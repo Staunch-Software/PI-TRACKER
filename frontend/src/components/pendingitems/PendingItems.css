@@ -6204,11 +6204,6 @@ table.data-table.vendor-payment-table td.vp-td-usd {
   padding-right: 18px;
 }
 
-table.data-table.vendor-payment-table td.vp-td-usd:first-of-type,
-table.data-table.vendor-payment-table td.vp-td-usd:nth-last-of-type(3) {
-  border-left: 1px solid #e2e8f0;
-}
-
 .vp-usd-partial {
   color: #b45309;
   font-weight: 700;
