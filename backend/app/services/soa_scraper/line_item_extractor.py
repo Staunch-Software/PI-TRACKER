@@ -100,7 +100,7 @@ _FIELD_ORDER = ["invoice_number", "invoice_date", "remaining_amount", "amount", 
 
 _TOTALS_ROW_RE = re.compile(r"^\s*(grand\s+)?(sub[\s-]?)?total\b", re.IGNORECASE)
 
-_KNOWN_CURRENCY_CODES = ["USD", "EUR", "INR", "SGD", "AED", "GBP"]
+_KNOWN_CURRENCY_CODES = ["USD", "EUR", "INR", "SGD", "AED", "GBP", "JPY"]
 _CURRENCY_RE = re.compile(r"\b(" + "|".join(_KNOWN_CURRENCY_CODES) + r")\b")
 
 _VESSEL_CONTEXT_RE = re.compile(
@@ -399,12 +399,53 @@ def _delta_positional_row(row: list[str], vessel_lookup: dict[str, str]) -> Extr
     )
 
 
+_TRAILING_TOTAL_RE = re.compile(r"\bTotal\b", re.IGNORECASE)
+
+
+def _daikai_positional_row(
+    row: list[str], vessel_lookup: dict[str, str], context_text: str
+) -> ExtractedLineItem | None:
+    """DAIKAI's (daikai.com) agency SOA export — confirmed live 2026-12-14 — has NO header row
+    anywhere in the extracted table (every row is data from row 0). Fixed column layout: col0
+    entry/due date, col1 invoice number (e.g. "DIN2-00575328"), col2 PO reference (unused), col3
+    vessel name, col4 amount — on the LAST data row of each per-vessel block, the amount cell
+    additionally carries a trailing running-total fragment merged in by table extraction (e.g.
+    "310,918 Total JPY 3,734,690"), so only the text before "Total" is this row's own amount; col5
+    repeats col0's date (unused). Currency isn't a column at all — it's stated once in the
+    table's own context_text ("Entries JPY") — so it's read from there instead of the row."""
+    if len(row) < 5:
+        return None
+    invoice_number = (row[1] or "").strip()
+    if not invoice_number or _TOTALS_ROW_RE.match(invoice_number):
+        return None
+
+    amount_raw = _TRAILING_TOTAL_RE.split((row[4] or "").strip())[0].strip()
+    amount = _parse_amount(amount_raw)
+
+    currency = None
+    for code in _KNOWN_CURRENCY_CODES:
+        if re.search(rf"\b{code}\b", context_text or ""):
+            currency = code
+            break
+
+    vessel_cell = (row[3] or "").strip()
+    return ExtractedLineItem(
+        invoice_number=invoice_number,
+        invoice_date=_parse_date(row[0]),
+        amount=amount,
+        remaining_amount=amount,
+        currency=currency,
+        vessel_name=_find_vessel(vessel_cell, vessel_lookup) if vessel_cell else None,
+    )
+
+
 # Vendor-specific fallback for a table whose extraction carries no header row to keyword-match
 # against at all (see _delta_positional_row) — keyed by SoaDocument.canonical_domain, since that's
 # already resolved to the real vendor identity even through an internal forward (see
 # document_text.extract_original_external_sender), unlike the raw sender address/domain.
 _POSITIONAL_ROW_PARSERS = {
-    "deltaship.co.jp": _delta_positional_row,
+    "deltaship.co.jp": lambda row, vessel_lookup, context_text: _delta_positional_row(row, vessel_lookup),
+    "daikai.com": _daikai_positional_row,
 }
 
 
@@ -422,7 +463,7 @@ def extract_line_items(
         if not detected:
             if positional_parser:
                 for row in table.rows:
-                    item = positional_parser(row, vessel_lookup)
+                    item = positional_parser(row, vessel_lookup, table.context_text)
                     if item:
                         items.append(item)
                 log.debug("Parsed %d line item(s) from %s via positional fallback", len(items), table.source)
