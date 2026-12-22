@@ -9,6 +9,8 @@ import '../../pages/Tracker.css';
 import './VendorOrders.css';
 
 const dash = (v: number | null | undefined, suffix = '') => (v === null || v === undefined ? '—' : `${v}${suffix}`);
+// Fractional-day figures (averages, registered→approved): always one decimal so 0 / 1 / 5 read as 0.0 / 1.0 / 5.0.
+const dec = (v: number | null | undefined, suffix = '') => (v === null || v === undefined ? '—' : `${v.toFixed(1)}${suffix}`);
 
 function Kpi({ label, value, tone }: { label: string; value: string; tone?: 'warn' | 'ok' }) {
   return (
@@ -44,7 +46,7 @@ function InvoiceRows({ invoices }: { invoices: VendorOrderInvoice[] }) {
             <td>{i.currencyCode} {formatAmount(i.amount)}</td>
             <td>{formatDateTime(i.registeredAt)}</td>
             <td>{formatDateTime(i.finallyApprovedAt)}</td>
-            <td>{dash(i.approvalDays)}</td>
+            <td>{dec(i.approvalDays)}</td>
             <td><span className={`vo-badge ${i.paid ? 'vo-ok' : 'vo-warn'}`}>{i.paid ? 'Paid' : 'Unpaid'}</span></td>
             <td>{formatDate(i.paidAt)}</td>
             <td>
@@ -105,9 +107,9 @@ export function VendorOrdersPage() {
             <Kpi label="POs raised" value={String(s.totalPos)} />
             <Kpi label="Received (GRN)" value={`${s.receivedPos} / ${s.totalPos}`} tone={s.pendingReceiptPos ? 'warn' : 'ok'} />
             <Kpi label="Invoices paid" value={`${s.paidInvoices} / ${s.totalInvoices}`} tone={s.unpaidInvoices ? 'warn' : 'ok'} />
-            <Kpi label="Avg PO approval" value={dash(s.avgPoApprovalDays, ' d')} />
-            <Kpi label="Avg invoice approval" value={dash(s.avgInvoiceApprovalDays, ' d')} />
-            <Kpi label="Avg approved → paid" value={dash(s.avgDaysToPay, ' d')} />
+            <Kpi label="Avg PO approval" value={dec(s.avgPoApprovalDays, ' d')} />
+            <Kpi label="Avg invoice approval" value={dec(s.avgInvoiceApprovalDays, ' d')} />
+            <Kpi label="Avg approved → paid" value={dec(s.avgDaysToPay, ' d')} />
             <Kpi label="Oldest unpaid waiting" value={dash(s.oldestUnpaidWaitingDays, ' d')} tone={s.oldestUnpaidWaitingDays ? 'warn' : undefined} />
           </div>
 
