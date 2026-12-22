@@ -1,6 +1,33 @@
 /* Vendor Orders — header, KPI cards, tabs and search reuse the Dashboard/PIR styles; only the
    page-specific bits live here. */
-.vo-picker { width: 380px; max-width: 100%; align-self: center; }
+.vo-picker { width: clamp(340px, 30vw, 440px); max-width: 100%; align-self: center; }
+/* The shared trigger is a compact 30px table-cell editor with the browser's default (black)
+   focus outline; as a page-level picker it needs the same size/ring as the other toolbars. */
+.vo-page .vo-picker .searchable-select-trigger {
+  height: 42px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  color: #0f172a;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  outline: none;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.vo-page .vo-picker .searchable-select-trigger:hover:not(:disabled) {
+  border-color: #0f4c81;
+  box-shadow: 0 3px 8px rgba(15, 76, 129, 0.14);
+}
+.vo-page .vo-picker .searchable-select-trigger:focus,
+.vo-page .vo-picker .searchable-select-trigger:focus-visible {
+  outline: none;
+  border-color: #0ea5e9;
+  box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.18);
+}
+.vo-page .vo-picker .searchable-select-placeholder { font-weight: 500; }
+.vo-page .vo-picker .searchable-select-caret { font-size: 12px; }
 .vo-kpi-row { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
 
 .vo-page .vo-shell { margin-top: 4px; flex: 0 0 auto; height: auto; max-height: none; overflow-x: auto; overflow-y: visible; }
