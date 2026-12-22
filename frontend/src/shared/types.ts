@@ -1215,3 +1215,65 @@ export interface DirectoryUser {
   userPrincipalName: string | null;
   jobTitle: string | null;
 }
+
+// ---- Vendor Orders (GET /vendor-orders/*) ----
+export interface VendorOrdersVendor {
+  vendorCode: string;
+  vendorName: string | null;
+  totalPos: number;
+}
+
+export interface VendorOrderInvoice {
+  smartpalInvoiceId: number;
+  invoiceNo: string | null;
+  vendorInvoiceNo: string | null;
+  amount: number | string | null;
+  currencyCode: string | null;
+  status: string | null;
+  registeredAt: string | null;
+  finallyApprovedAt: string | null;
+  paid: boolean;
+  paidAt: string | null;
+  approvalDays: number | null;
+  paymentDays: number | null;
+  waitingDays: number | null;
+}
+
+export interface VendorOrderPo {
+  poNo: string;
+  title: string | null;
+  vesselName: string | null;
+  reqCategory: string | null;
+  baseAmount: number | string | null;
+  baseCurrency: string | null;
+  approvedStatus: string | null;
+  createdDate: string | null;
+  approvedDate: string | null;
+  poApprovalDays: number | null;
+  expectedDeliveryDate: string | null;
+  received: boolean;
+  grnNos: string | null;
+  invoiceStatus: string | null;
+  invoices: VendorOrderInvoice[];
+}
+
+export interface VendorOrdersSummary {
+  totalPos: number;
+  receivedPos: number;
+  pendingReceiptPos: number;
+  totalInvoices: number;
+  paidInvoices: number;
+  unpaidInvoices: number;
+  avgPoApprovalDays: number | null;
+  avgInvoiceApprovalDays: number | null;
+  avgDaysToPay: number | null;
+  oldestUnpaidWaitingDays: number | null;
+}
+
+export interface VendorOrdersDetail {
+  vendorCode: string;
+  vendorName: string | null;
+  summary: VendorOrdersSummary;
+  pos: VendorOrderPo[];
+  unlinkedInvoices: VendorOrderInvoice[];
+}

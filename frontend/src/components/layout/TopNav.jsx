@@ -111,6 +111,9 @@ export function TopNav() {
           {canAccessVendor && (
             <NavLink to="/vendor-management" className={linkClass} onClick={closeMenu}>Vendor Management</NavLink>
           )}
+          {canAccessVendor && (
+            <NavLink to="/vendor-orders" className={linkClass} onClick={closeMenu}>Vendor Orders</NavLink>
+          )}
         </nav>
 
         {/* User profile pill */}

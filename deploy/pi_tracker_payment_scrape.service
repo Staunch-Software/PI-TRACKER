@@ -1,0 +1,21 @@
+# Scrapes SmartPAL PMT payment vouchers (Accounts > Transaction List, Approved tab) into
+# smartpal_payments and relinks them to invoices (sets smartpal_invoice_entries.paid_at) — feeds
+# the Vendor Orders module's approved->paid ageing.
+#
+# Install:
+#   sudo cp deploy/pi_tracker_payment_scrape.service /etc/systemd/system/
+#   sudo cp deploy/pi_tracker_payment_scrape.timer /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now pi_tracker_payment_scrape.timer
+
+[Unit]
+Description=PI Follow-up Tracker - SmartPAL payment voucher scrape
+After=network.target
+
+[Service]
+Type=oneshot
+User=Deployer
+Group=www-data
+WorkingDirectory=/opt/pi_tracker/current/backend
+EnvironmentFile=/opt/pi_tracker/current/backend/.env
+ExecStart=/opt/pi_tracker/current/backend/venv/bin/python -m app.services.payment_scraper.scraper

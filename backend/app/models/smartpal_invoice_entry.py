@@ -98,6 +98,13 @@ class SmartpalInvoiceEntry(Base):
     last_actioned_by: Mapped[str | None] = mapped_column(Text, nullable=True)
     last_actioned_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
+    # Vendor Orders ageing. registered_at / finally_approved_at come from the per-invoice Pending
+    # List chain (entries with status "Registered" / "Finally Approved" -> actionDate); paid_at is
+    # the Trans. Date of the latest non-reversed PMT voucher linked via payment_invoice_links.
+    registered_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    finally_approved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    paid_at: Mapped[date | None] = mapped_column(Date, nullable=True)
+
     raw_json: Mapped[dict] = mapped_column(JSONB, nullable=False)
 
     first_scraped_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())

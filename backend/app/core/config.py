@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     requisition_approval_url: str = "https://smartpal.ozellar.com/PurchasePALApp/Purchase/RequisitionApproval"
     po_overview_url: str = "https://smartpal.ozellar.com/PurchasePALApp/Purchase/POOverview"
     vendor_master_url: str = "https://smartpal.ozellar.com/PurchasePALApp/Purchase/VendorMaster"
+    transaction_list_url: str = "https://smartpal.ozellar.com/AccountsPALApp/Accounts/TransactionApproval"
     local_invoice_approval_url: str = "https://smartpal.ozellar.com/AccountsPALApp/Accounts/LocalInvoiceApproval"
     mariapps_headless: bool = True
 

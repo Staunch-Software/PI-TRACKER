@@ -87,6 +87,17 @@ def _select_disputed_tab(page) -> None:
     except PlaywrightTimeoutError:
         pass
     page.wait_for_timeout(1000)
+    _wait_for_grid_icons(page)
+
+
+def _wait_for_grid_icons(page) -> None:
+    """After a tab switch the date-widened grid (see _widen_invoice_date_range) can take well over
+    the old fixed ~1s to render — confirmed live 2026-12-22: walking tabs without waiting found 0
+    pending-list icons (0/88 disputed, 0/62 AMNS), while waiting for the first icon found all 25."""
+    try:
+        page.locator("a.pendinglistpopup1").first.wait_for(state="attached", timeout=60000)
+    except PlaywrightTimeoutError:
+        log.warning("[GRID]     No pending-list icons appeared within 60s of a tab switch.")
 
 
 def _fetch_pending_list_history(page, smartpal_id: int, log_tag: str = "DISPUTE") -> list[dict]:
@@ -177,6 +188,7 @@ def _select_approved_tab(page) -> None:
     except PlaywrightTimeoutError:
         pass
     page.wait_for_timeout(1000)
+    _wait_for_grid_icons(page)
 
 
 def _scrape_amns_last_actions(page, target_ids: set[int]) -> dict[int, dict]:
@@ -223,6 +235,64 @@ def _scrape_amns_last_actions(page, target_ids: set[int]) -> dict[int, dict]:
             f"collected so far): {e}"
         )
 
+    return collected
+
+
+_FINALLY_APPROVED_TAB_LABEL = "Finally Approved"
+# Per-run cap on chain popups for the Vendor Orders ageing backfill — the chain is fixed once an
+# invoice is Finally Approved, so each invoice is fetched once ever; a large first-run backlog
+# drains over several runs rather than risking the page crash described in _scrape_amns_last_actions.
+_AGEING_CHAIN_CAP = 150
+
+
+def _chain_timestamps(history: list[dict]) -> dict:
+    """registered_at / finally_approved_at from a Pending List chain (actionDate of the entry
+    whose own status is "Registered" / "Finally Approved")."""
+    out: dict = {}
+    for status, key in (("Registered", "registered_at"), ("Finally Approved", "finally_approved_at")):
+        entry = next((e for e in history if e.get("status") == status and e.get("actionDate")), None)
+        if entry:
+            try:
+                out[key] = datetime.fromisoformat(entry["actionDate"])
+            except ValueError:
+                pass
+    return out
+
+
+def _scrape_finally_approved_chains(page, target_ids: set[int]) -> dict[int, dict]:
+    """Walks the Finally Approved tab fetching each target invoice's approval chain popup, keeping
+    registered_at/finally_approved_at. Stops early (returning what it has) on a page crash or once
+    _AGEING_CHAIN_CAP chains are collected. Unverified against the live tab label — see
+    _FINALLY_APPROVED_TAB_LABEL; failures are logged and never abort the main invoice upsert."""
+    collected: dict[int, dict] = {}
+    try:
+        tab = page.locator(f"*:text-is('{_FINALLY_APPROVED_TAB_LABEL}')").first
+        tab.click(timeout=10000)
+        try:
+            page.locator("#loading-container").wait_for(state="hidden", timeout=15000)
+        except PlaywrightTimeoutError:
+            pass
+        page.wait_for_timeout(1000)
+        _wait_for_grid_icons(page)
+        while len(collected) < _AGEING_CHAIN_CAP:
+            icons = page.locator("a.pendinglistpopup1")
+            for i in range(icons.count()):
+                data_id = icons.nth(i).get_attribute("data-id")
+                if not data_id:
+                    continue
+                sid = int(data_id)
+                if sid not in target_ids or sid in collected:
+                    continue
+                ts = _chain_timestamps(_fetch_pending_list_history(page, sid, log_tag="AGEING"))
+                if ts.get("finally_approved_at"):
+                    collected[sid] = ts
+                if len(collected) >= _AGEING_CHAIN_CAP:
+                    break
+            if len(collected) >= _AGEING_CHAIN_CAP or _advance_and_capture(page) is None:
+                break
+            page.wait_for_timeout(500)
+    except Exception as e:
+        log.error(f"[AGEING]   Finally-Approved walk stopped early ({len(collected)}/{len(target_ids)} collected): {e}")
     return collected
 
 
@@ -411,6 +481,32 @@ def run() -> None:
                     f"[AMNS]     Captured last-action details for {len(last_actions)}/{len(amns_approved_ids)} invoice(s)."
                 )
 
+            ageing_chains: dict[int, dict] = {}
+            fa_ids = {row["id"] for row in rows if row.get("status") == "Finally Approved" and row.get("id") is not None}
+            if fa_ids:
+                _db = SessionLocal()
+                try:
+                    done = {
+                        r[0]
+                        for r in _db.query(SmartpalInvoiceEntry.smartpal_invoice_id)
+                        .filter(SmartpalInvoiceEntry.finally_approved_at.isnot(None))
+                        .all()
+                    }
+                finally:
+                    _db.close()
+                fa_ids -= done
+            if fa_ids:
+                log.info(f"[AGEING]   Fetching approval chains for {len(fa_ids)} Finally-Approved invoice(s) (cap {_AGEING_CHAIN_CAP}/run)...")
+                # Fresh page: after the All-tab pager walk the grid state is unreliable for tab
+                # switches + popup clicks (confirmed live 2026-12-22 — 0 chains captured in-run,
+                # same click works on a freshly loaded page).
+                ageing_page = context.new_page()
+                ageing_page.route(re.compile("ServiceRouter"), _widen_invoice_date_range)
+                ageing_page.goto(settings.approved_invoice_list_url, wait_until="load", timeout=60000)
+                ageing_page.wait_for_timeout(4000)
+                ageing_chains = _scrape_finally_approved_chains(ageing_page, fa_ids)
+                log.info(f"[AGEING]   Captured {len(ageing_chains)} chain(s).")
+
             browser.close()
 
         if not rows:
@@ -467,6 +563,8 @@ def run() -> None:
                 values["last_actioned_by"] = action["last_actioned_by"] if action else None
                 values["last_actioned_at"] = action["last_actioned_at"] if action else None
 
+                values.update(ageing_chains.get(smartpal_id, {}))
+
                 existing = db.query(SmartpalInvoiceEntry).filter(
                     SmartpalInvoiceEntry.smartpal_invoice_id == smartpal_id
                 ).first()
@@ -492,6 +590,16 @@ def run() -> None:
     # Freshly-scraped SmartPAL data can flip a SOA line item's match result (e.g. an invoice
     # that was previously "No Match" now exists here) — refresh immediately rather than waiting
     # for the next SOA mail poll or a manual "Rematch Now" click.
+    from app.services.payment_matching import relink_payments
+
+    db = SessionLocal()
+    try:
+        relink_payments(db)
+    except Exception as e:
+        log.error(f"[PMT]      Relinking payments after invoice scrape failed: {e}")
+    finally:
+        db.close()
+
     from app.services.soa_scraper.matching import rematch_all_current_line_items
 
     db = SessionLocal()

@@ -14,6 +14,7 @@ import { LandingReportsPage } from './components/landingreport/LandingReportsPag
 import { DdTrackerPage } from './components/ddtracker/DdTrackerPage';
 import { PdTrackerPage } from './components/ddtracker/PdTrackerPage';
 import { VendorManagementPage } from './components/vendormanagement/VendorManagementPage';
+import { VendorOrdersPage } from './components/vendororders/VendorOrdersPage';
 import { PendingItemsPage } from './components/pendingitems/PendingItemsPage';
 import { AdminLayout } from './pages/admin/AdminLayout';
 import { AdminUsersPage } from './pages/admin/AdminUsersPage';
@@ -69,6 +70,7 @@ export function App() {
               </Route>
               <Route element={<ModuleGate module="vendor" />}>
                 <Route path="/vendor-management" element={<VendorManagementPage />} />
+                <Route path="/vendor-orders" element={<VendorOrdersPage />} />
               </Route>
             </Route>
             <Route path="/admin" element={<AdminLayout />}>

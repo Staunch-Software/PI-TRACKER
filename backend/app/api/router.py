@@ -23,6 +23,7 @@ from app.api.routes import (
     users,
     vendor_attachments,
     vendor_mapping,
+    vendor_orders,
     vendor_management,
     vendors,
     vessels,
@@ -47,6 +48,7 @@ api_router.include_router(pd_tracker.router)
 api_router.include_router(pending_items.router)
 api_router.include_router(vendor_management.router)
 api_router.include_router(vendor_attachments.router)
+api_router.include_router(vendor_orders.router)
 api_router.include_router(attachments.router)
 api_router.include_router(audit_log.router)
 api_router.include_router(import_export.router)
