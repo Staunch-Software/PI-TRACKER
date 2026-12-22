@@ -17,6 +17,7 @@ type ModuleKey =
   | 'canAccessDd'
   | 'canAccessVendor'
   | 'canAccessPd'
+  | 'canAccessVendorOrders'
   | 'canAccessPendingItems';
 
 interface ModuleItem {
@@ -34,6 +35,7 @@ const MODULES_CONFIG: ModuleItem[] = [
   { key: 'canAccessDd', name: 'DD Tracker', desc: 'Dry docking orders & expenses' },
   { key: 'canAccessVendor', name: 'Vendor Mgmt', desc: 'Approved vendors & suppliers' },
   { key: 'canAccessPd', name: 'PD Tracker', desc: 'Port disbursements & voyage costs' },
+  { key: 'canAccessVendorOrders', name: 'Vendor Orders', desc: 'Vendor POs, receipts & payment ageing' },
   { key: 'canAccessPendingItems', name: `${roleLabel('TSI')}/${roleLabel('TA')} Pending`, desc: 'Ageing matrix & pending follow-up', badge: 'MAIL READY' },
 ];
 
@@ -163,6 +165,7 @@ export function UserModal({ user, onClose }: Props) {
   const [canAccessDd, setCanAccessDd] = useState(user?.canAccessDd ?? true);
   const [canAccessVendor, setCanAccessVendor] = useState(user?.canAccessVendor ?? true);
   const [canAccessPd, setCanAccessPd] = useState(user?.canAccessPd ?? true);
+  const [canAccessVendorOrders, setCanAccessVendorOrders] = useState(user?.canAccessVendorOrders ?? true);
   const [canAccessPendingItems, setCanAccessPendingItems] = useState(user?.canAccessPendingItems ?? true);
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -195,6 +198,7 @@ export function UserModal({ user, onClose }: Props) {
     canAccessDd: { value: canAccessDd, set: setCanAccessDd },
     canAccessVendor: { value: canAccessVendor, set: setCanAccessVendor },
     canAccessPd: { value: canAccessPd, set: setCanAccessPd },
+    canAccessVendorOrders: { value: canAccessVendorOrders, set: setCanAccessVendorOrders },
     canAccessPendingItems: { value: canAccessPendingItems, set: setCanAccessPendingItems },
   };
 
@@ -219,6 +223,7 @@ export function UserModal({ user, onClose }: Props) {
             canAccessDd,
             canAccessVendor,
             canAccessPd,
+            canAccessVendorOrders,
             canAccessPendingItems,
             ...(password ? { password } : {}),
           })
@@ -235,6 +240,7 @@ export function UserModal({ user, onClose }: Props) {
             canAccessDd,
             canAccessVendor,
             canAccessPd,
+            canAccessVendorOrders,
             canAccessPendingItems,
           }),
     onSuccess: () => {
@@ -266,6 +272,7 @@ export function UserModal({ user, onClose }: Props) {
     setCanAccessDd(true);
     setCanAccessVendor(true);
     setCanAccessPd(true);
+    setCanAccessVendorOrders(true);
     setCanAccessPendingItems(true);
   }
 
@@ -277,6 +284,7 @@ export function UserModal({ user, onClose }: Props) {
     setCanAccessDd(false);
     setCanAccessVendor(false);
     setCanAccessPd(false);
+    setCanAccessVendorOrders(false);
     setCanAccessPendingItems(false);
   }
 

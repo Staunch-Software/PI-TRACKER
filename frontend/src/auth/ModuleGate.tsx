@@ -3,7 +3,7 @@ import { useFirstAvailableModulePath } from './firstAvailableModulePath';
 import { useRole } from './useRole';
 
 interface Props {
-  module: 'pi' | 'pir' | 'soa' | 'landing' | 'dd' | 'vendor' | 'pd' | 'pendingItems';
+  module: 'pi' | 'pir' | 'soa' | 'landing' | 'dd' | 'vendor' | 'vendorOrders' | 'pd' | 'pendingItems';
 }
 
 // Route-level guard for the module-access flags — defense in depth alongside the backend's
@@ -14,7 +14,7 @@ interface Props {
 export function ModuleGate({ module }: Props) {
   const {
     canAccessPi, canAccessPir, canAccessSoa, canAccessLanding, canAccessDd, canAccessVendor, canAccessPd,
-    canAccessPendingItems,
+    canAccessVendorOrders, canAccessPendingItems,
   } = useRole();
   const hasAccess =
     module === 'pi' ? canAccessPi
@@ -24,6 +24,7 @@ export function ModuleGate({ module }: Props) {
     : module === 'dd' ? canAccessDd
     : module === 'vendor' ? canAccessVendor
     : module === 'pd' ? canAccessPd
+    : module === 'vendorOrders' ? canAccessVendorOrders
     : canAccessPendingItems;
 
   const fallbackPath = useFirstAvailableModulePath();

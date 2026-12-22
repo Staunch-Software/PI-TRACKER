@@ -7,7 +7,7 @@ import { useRole } from './useRole';
 export function useFirstAvailableModulePath(): string | null {
   const {
     canAccessPi, canAccessPir, canAccessSoa, canAccessLanding, canAccessDd, canAccessVendor, canAccessPd,
-    canAccessPendingItems,
+    canAccessVendorOrders, canAccessPendingItems,
   } = useRole();
   if (canAccessPi) return '/dashboard';
   if (canAccessPir) return '/pir';
@@ -16,6 +16,7 @@ export function useFirstAvailableModulePath(): string | null {
   if (canAccessDd) return '/dd-tracker';
   if (canAccessVendor) return '/vendor-management';
   if (canAccessPd) return '/pd-tracker';
+  if (canAccessVendorOrders) return '/vendor-orders';
   if (canAccessPendingItems) return '/pending-items';
   return null;
 }

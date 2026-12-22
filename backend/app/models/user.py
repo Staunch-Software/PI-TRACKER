@@ -32,6 +32,7 @@ class User(Base):
     can_access_dd: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     can_access_vendor: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     can_access_pd: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    can_access_vendor_orders: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     can_access_pending_items: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     password_reset_token: Mapped[str | None] = mapped_column(Text, nullable=True)
     password_reset_expires: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

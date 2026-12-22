@@ -70,6 +70,8 @@ export function App() {
               </Route>
               <Route element={<ModuleGate module="vendor" />}>
                 <Route path="/vendor-management" element={<VendorManagementPage />} />
+              </Route>
+              <Route element={<ModuleGate module="vendorOrders" />}>
                 <Route path="/vendor-orders" element={<VendorOrdersPage />} />
               </Route>
             </Route>

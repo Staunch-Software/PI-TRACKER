@@ -16,6 +16,7 @@ export interface User {
   canAccessDd: boolean;
   canAccessVendor: boolean;
   canAccessPd: boolean;
+  canAccessVendorOrders: boolean;
   canAccessPendingItems: boolean;
   createdAt: string;
 }

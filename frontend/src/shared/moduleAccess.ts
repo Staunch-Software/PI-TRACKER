@@ -16,6 +16,7 @@ export interface ModuleAccessField {
     | 'canAccessDd'
     | 'canAccessVendor'
     | 'canAccessPd'
+    | 'canAccessVendorOrders'
     | 'canAccessPendingItems'
   >;
   label: string;
@@ -29,5 +30,6 @@ export const MODULE_ACCESS_FIELDS: ModuleAccessField[] = [
   { key: 'canAccessDd', label: 'DD Tracker' },
   { key: 'canAccessVendor', label: 'Vendor Management' },
   { key: 'canAccessPd', label: 'PD Tracker' },
+  { key: 'canAccessVendorOrders', label: 'Vendor Orders' },
   { key: 'canAccessPendingItems', label: 'Vessel Manager/Purchaser Pending' },
 ];

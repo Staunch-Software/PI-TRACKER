@@ -1,6 +1,6 @@
 """Vendor Orders — per tracked vendor: every PO raised, whether goods were received (GRN number on
 the PO), the linked invoices, whether each is paid, and ageing (PO created->approved, invoice
-registered->finally approved, finally approved->paid). Read-only; gated by the Vendor module flag."""
+registered->finally approved, finally approved->paid). Read-only; gated by its own can_access_vendor_orders flag."""
 import re
 from datetime import date, datetime
 
@@ -26,7 +26,7 @@ from app.schemas.vendor_orders import (
 router = APIRouter(
     prefix="/vendor-orders",
     tags=["vendor-orders"],
-    dependencies=[Depends(require_module_access("vendor"))],
+    dependencies=[Depends(require_module_access("vendor_orders"))],
 )
 
 

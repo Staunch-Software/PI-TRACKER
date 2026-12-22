@@ -242,7 +242,7 @@ _FINALLY_APPROVED_TAB_LABEL = "Finally Approved"
 # Per-run cap on chain popups for the Vendor Orders ageing backfill — the chain is fixed once an
 # invoice is Finally Approved, so each invoice is fetched once ever; a large first-run backlog
 # drains over several runs rather than risking the page crash described in _scrape_amns_last_actions.
-_AGEING_CHAIN_CAP = 150
+_AGEING_CHAIN_CAP = 400
 
 
 def _chain_timestamps(history: list[dict]) -> dict:
@@ -257,6 +257,27 @@ def _chain_timestamps(history: list[dict]) -> dict:
             except ValueError:
                 pass
     return out
+
+
+def pending_ageing_ids(extra_ids: set[int] | None = None) -> set[int]:
+    """Finally-Approved invoices still lacking an approval timestamp. Read from the DB (not just the
+    rows of the current run) so invoices beyond where the list pager stops early still get
+    targeted; `extra_ids` adds brand-new Finally-Approved rows from the current run."""
+    db = SessionLocal()
+    try:
+        ids = {
+            r[0]
+            for r in db.query(SmartpalInvoiceEntry.smartpal_invoice_id)
+            .filter(SmartpalInvoiceEntry.status == "Finally Approved", SmartpalInvoiceEntry.finally_approved_at.is_(None))
+            .all()
+        }
+        done = {
+            r[0]
+            for r in db.query(SmartpalInvoiceEntry.smartpal_invoice_id).filter(SmartpalInvoiceEntry.finally_approved_at.isnot(None)).all()
+        }
+    finally:
+        db.close()
+    return (ids | (extra_ids or set())) - done
 
 
 def _scrape_finally_approved_chains(page, target_ids: set[int]) -> dict[int, dict]:
@@ -482,19 +503,7 @@ def run() -> None:
                 )
 
             ageing_chains: dict[int, dict] = {}
-            fa_ids = {row["id"] for row in rows if row.get("status") == "Finally Approved" and row.get("id") is not None}
-            if fa_ids:
-                _db = SessionLocal()
-                try:
-                    done = {
-                        r[0]
-                        for r in _db.query(SmartpalInvoiceEntry.smartpal_invoice_id)
-                        .filter(SmartpalInvoiceEntry.finally_approved_at.isnot(None))
-                        .all()
-                    }
-                finally:
-                    _db.close()
-                fa_ids -= done
+            fa_ids = pending_ageing_ids(extra_ids={r["id"] for r in rows if r.get("status") == "Finally Approved" and r.get("id") is not None})
             if fa_ids:
                 log.info(f"[AGEING]   Fetching approval chains for {len(fa_ids)} Finally-Approved invoice(s) (cap {_AGEING_CHAIN_CAP}/run)...")
                 # Fresh page: after the All-tab pager walk the grid state is unreliable for tab

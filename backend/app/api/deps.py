@@ -82,6 +82,7 @@ def require_module_access(module: str) -> Callable[[User], User]:
         "dd": "can_access_dd",
         "vendor": "can_access_vendor",
         "pd": "can_access_pd",
+        "vendor_orders": "can_access_vendor_orders",
         "pending_items": "can_access_pending_items",
     }[module]
 

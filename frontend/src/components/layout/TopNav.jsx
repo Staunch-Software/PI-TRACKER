@@ -15,7 +15,7 @@ const AnchorIcon = () => (
 
 export function TopNav() {
   const {
-    canAccessPi, canAccessPir, canAccessSoa, canAccessLanding, canAccessDd, canAccessVendor, canAccessPd,
+    canAccessPi, canAccessPir, canAccessSoa, canAccessLanding, canAccessDd, canAccessVendor, canAccessPd, canAccessVendorOrders,
     canAccessPendingItems,
   } = useRole();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -111,7 +111,7 @@ export function TopNav() {
           {canAccessVendor && (
             <NavLink to="/vendor-management" className={linkClass} onClick={closeMenu}>Vendor Management</NavLink>
           )}
-          {canAccessVendor && (
+          {canAccessVendorOrders && (
             <NavLink to="/vendor-orders" className={linkClass} onClick={closeMenu}>Vendor Orders</NavLink>
           )}
         </nav>

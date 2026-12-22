@@ -20,6 +20,7 @@ class UserCreateRequest(CamelModel):
     can_access_dd: bool = True
     can_access_vendor: bool = True
     can_access_pd: bool = True
+    can_access_vendor_orders: bool = True
     can_access_pending_items: bool = True
 
 
@@ -35,5 +36,6 @@ class UserUpdateRequest(CamelModel):
     can_access_dd: bool | None = None
     can_access_vendor: bool | None = None
     can_access_pd: bool | None = None
+    can_access_vendor_orders: bool | None = None
     can_access_pending_items: bool | None = None
     password: str | None = None
