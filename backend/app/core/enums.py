@@ -12,6 +12,7 @@ class Currency(str, enum.Enum):
     INR = "INR"
     USD = "USD"
     EUR = "EUR"
+    JPY = "JPY"
 
 
 class FollowUpStatus(str, enum.Enum):

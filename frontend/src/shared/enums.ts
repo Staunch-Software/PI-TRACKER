@@ -11,6 +11,7 @@ export enum Currency {
   INR = 'INR',
   USD = 'USD',
   EUR = 'EUR',
+  JPY = 'JPY',
 }
 
 export enum FollowUpStatus {

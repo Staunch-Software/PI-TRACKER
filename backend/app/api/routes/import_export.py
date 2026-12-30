@@ -113,7 +113,7 @@ def download_import_template() -> StreamingResponse:
     helper_ws.sheet_state = "hidden"
     for i, s in enumerate(status_options, start=1):
         helper_ws.cell(row=i, column=1, value=s)
-    for i, c in enumerate(["INR", "USD", "EUR"], start=1):
+    for i, c in enumerate(["INR", "USD", "EUR", "JPY"], start=1):
         helper_ws.cell(row=i, column=2, value=c)
     for i, v in enumerate(["Yes", "No"], start=1):
         helper_ws.cell(row=i, column=3, value=v)
@@ -135,11 +135,11 @@ def download_import_template() -> StreamingResponse:
     # Currency column (col 8 = H)
     dv_currency = DataValidation(
         type="list",
-        formula1="'_Lookups'!$B$1:$B$3",
+        formula1="'_Lookups'!$B$1:$B$4",
         allow_blank=True,
         showDropDown=False,
     )
-    dv_currency.error = "Currency must be INR, USD, or EUR."
+    dv_currency.error = "Currency must be INR, USD, EUR, or JPY."
     dv_currency.errorTitle = "Invalid Currency"
     ws.add_data_validation(dv_currency)
     dv_currency.sqref = "H3:H10000"
@@ -190,7 +190,7 @@ def download_import_template() -> StreamingResponse:
         ("Service Details  — Short description of the service provided.", False, "555555", 10),
         ("Amount INR       — Invoice amount in INR (numeric, e.g. 150000.00).", False, "555555", 10),
         ("FC Amount        — Foreign currency amount if applicable.", False, "555555", 10),
-        ("Currency         — INR / USD / EUR. Defaults to INR if blank.", False, "555555", 10),
+        ("Currency         — INR / USD / EUR / JPY. Defaults to INR if blank.", False, "555555", 10),
         ("Payment Date     — Date payment was made.", False, "555555", 10),
         ("Payment Reference— Bank/transaction reference number.", False, "555555", 10),
         ("Follow Up Status — Select from dropdown list.", False, "555555", 10),

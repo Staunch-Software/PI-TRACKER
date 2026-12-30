@@ -9,7 +9,7 @@ from sqlalchemy.sql import func
 from app.core.enums import Currency, FollowUpStatus
 from app.db.base import Base
 
-currency_enum = ENUM("INR", "USD", "EUR", name="currency_code", create_type=False)
+currency_enum = ENUM("INR", "USD", "EUR", "JPY", name="currency_code", create_type=False)
 followup_status_enum = ENUM(
     "PENDING_NOT_YET_FOLLOWED_UP",
     "PENDING_REMINDER_SENT",

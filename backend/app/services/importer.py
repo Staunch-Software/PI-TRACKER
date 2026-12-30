@@ -88,7 +88,7 @@ def _parse_currency(value) -> tuple[Currency, str | None]:
     normalized = str(value).strip().upper()
     if normalized in Currency.__members__:
         return Currency[normalized], None
-    return Currency.INR, f"Unknown currency '{value}' (expected INR/USD/EUR)"
+    return Currency.INR, f"Unknown currency '{value}' (expected INR/USD/EUR/JPY)"
 
 
 def _parse_status(value) -> tuple[FollowUpStatus, str | None]:

@@ -25,7 +25,7 @@ def _fmt_date(d: date | None) -> str:
     return d.strftime("%d %b %Y") if d else "—"
 
 
-def _fmt_amount(amount: Decimal | None, currency: Literal["INR", "USD", "EUR"] | None) -> str:
+def _fmt_amount(amount: Decimal | None, currency: Literal["INR", "USD", "EUR", "JPY"] | None) -> str:
     if amount is None:
         return "—"
     return f"{currency or ''} {amount:,.2f}".strip()
@@ -41,7 +41,7 @@ def vendor_notice_email(
     service_details: str | None,
     amount_inr: Decimal | None,
     fc_amount: Decimal | None,
-    currency: Literal["INR", "USD", "EUR"] | None,
+    currency: Literal["INR", "USD", "EUR", "JPY"] | None,
 ) -> tuple[str, str]:
     """Returns (subject, html_body). Goes to the VENDOR — essential details only, short note."""
     subject = f"PI Follow-up – DPR No. {dpr_no or '(pending)'} – {vessel_name} / {vendor_name}"
@@ -159,7 +159,7 @@ def owner_reminder_email(
     service_details: str | None,
     amount_inr: Decimal | None,
     fc_amount: Decimal | None,
-    currency: Literal["INR", "USD", "EUR"] | None,
+    currency: Literal["INR", "USD", "EUR", "JPY"] | None,
     payment_date: date | None,
     followup_status: FollowUpStatus,
     last_known_remark: str | None,
